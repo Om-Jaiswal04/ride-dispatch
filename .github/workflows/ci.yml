@@ -22,6 +22,10 @@ jobs:
       # Fails if gradle-wrapper.jar is not an official Gradle release (supply-chain protection).
       - uses: gradle/actions/wrapper-validation@v6
 
+      # Guards against .gitignore rules that hide source files (an unanchored "out/" once hid adapter/out/).
+      - name: No source files are git-ignored
+        run: scripts/check-ignored-sources.sh
+
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
