@@ -31,6 +31,7 @@ class ApiGatewayIntegrationTest {
     private static final StubBackend TRIP_SERVICE = new StubBackend("trip-service");
     private static final StubBackend LOCATION_SERVICE = new StubBackend("location-service");
     private static final StubBackend DISPATCH_SERVICE = new StubBackend("dispatch-service");
+    private static final StubBackend PRICING_SERVICE = new StubBackend("pricing-service");
 
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) {
@@ -38,6 +39,7 @@ class ApiGatewayIntegrationTest {
         registry.add("rd.services.trip-service-url", TRIP_SERVICE::url);
         registry.add("rd.services.location-service-url", LOCATION_SERVICE::url);
         registry.add("rd.services.dispatch-service-url", DISPATCH_SERVICE::url);
+        registry.add("rd.services.pricing-service-url", PRICING_SERVICE::url);
         registry.add("rd.security.jwt.jwk-set-uri", () -> JWKS.uri().toString());
     }
 
@@ -48,6 +50,7 @@ class ApiGatewayIntegrationTest {
         TRIP_SERVICE.close();
         LOCATION_SERVICE.close();
         DISPATCH_SERVICE.close();
+        PRICING_SERVICE.close();
     }
 
     @LocalServerPort
@@ -184,6 +187,14 @@ class ApiGatewayIntegrationTest {
         Response data = http.get("/api/v1/ops/drivers?city=blr", TOKENS.token(UUID.randomUUID(), "OPERATOR"));
         assertThat(data.text("backend")).isEqualTo("location-service");
         assertThat(LOCATION_SERVICE.received().getLast().path()).isEqualTo("/api/v1/ops/drivers");
+    }
+
+    @Test
+    void quotesGoToPricingServiceAndNeedAToken() {
+        assertThat(http.post("/api/v1/quotes", Map.of("vehicleType", "ECONOMY"), null).status()).isEqualTo(401);
+        Response r = http.post("/api/v1/quotes", Map.of("vehicleType", "ECONOMY"), TOKENS.token(UUID.randomUUID(), "RIDER"));
+        assertThat(r.text("backend")).isEqualTo("pricing-service");
+        assertThat(PRICING_SERVICE.received().getLast().path()).isEqualTo("/api/v1/quotes");
     }
 
     @Test

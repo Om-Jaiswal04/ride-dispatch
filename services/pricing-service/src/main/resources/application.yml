@@ -1,0 +1,56 @@
+spring:
+  application:
+    name: pricing-service
+  threads:
+    virtual:
+      enabled: true
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+
+server:
+  port: ${PORT:8087}
+  shutdown: graceful
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  metrics:
+    tags:
+      application: ${spring.application.name}
+
+rd:
+  security:
+    jwt:
+      jwk-set-uri: ${JWK_SET_URI:http://localhost:8081/.well-known/jwks.json}
+      public-paths:
+        - /.well-known/oauth-protected-resource
+        - /actuator/health/**
+        - /actuator/info
+        - /actuator/prometheus
+        - /error
+  # Quote signing keys (base64, >= 32 bytes) come from the environment / a secret store; trip-service verifies
+  # with the same keys. The local profile has a development key.
+  pricing:
+    quote-ttl: 2m
+    min-trip-meters: 300
+    max-surge: 3.00
+    pickup-speed-mps: 6
+    eta-radius-meters: 5000
+    # Must match the service areas of trip-service and location-service.
+    cities:
+      - id: blr
+        currency: INR
+        bounds: { min-lat: 12.80, min-lng: 77.40, max-lat: 13.20, max-lng: 77.85 }
+        road-factor: 1.35
+        fare-cards:
+          ECONOMY: { base: 40.00, per-km: 12.00, minimum: 60.00 }
+          PREMIUM: { base: 80.00, per-km: 20.00, minimum: 120.00 }
+          XL:      { base: 100.00, per-km: 25.00, minimum: 150.00 }

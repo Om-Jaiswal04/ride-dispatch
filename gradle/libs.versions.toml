@@ -7,6 +7,7 @@ spring-cloud = "2026.0.1"
 jacoco = "0.8.16"
 archunit = "1.5.1"
 jqwik = "1.10.2"
+h3 = "4.6.0"
 
 [libraries]
 spring-boot-bom = { module = "org.springframework.boot:spring-boot-dependencies", version.ref = "spring-boot" }
@@ -45,6 +46,8 @@ testcontainers-postgresql = { module = "org.testcontainers:testcontainers-postgr
 testcontainers-kafka = { module = "org.testcontainers:testcontainers-kafka" }
 postgresql = { module = "org.postgresql:postgresql" }
 kafka-clients = { module = "org.apache.kafka:kafka-clients" }
+kafka-streams = { module = "org.apache.kafka:kafka-streams" }
+kafka-streams-test-utils = { module = "org.apache.kafka:kafka-streams-test-utils" }
 junit-jupiter = { module = "org.junit.jupiter:junit-jupiter" }
 junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher" }
 assertj-core = { module = "org.assertj:assertj-core" }
@@ -53,3 +56,4 @@ mockito-core = { module = "org.mockito:mockito-core" }
 # --- not managed by Spring Boot ---
 archunit-junit5 = { module = "com.tngtech.archunit:archunit-junit5", version.ref = "archunit" }
 jqwik = { module = "net.jqwik:jqwik", version.ref = "jqwik" }
+h3 = { module = "com.uber:h3", version.ref = "h3" }
