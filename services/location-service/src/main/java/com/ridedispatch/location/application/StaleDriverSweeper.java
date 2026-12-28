@@ -57,7 +57,8 @@ public class StaleDriverSweeper {
     /** @return number of drivers marked stale across all cities this run (by this instance) */
     public int sweep() {
         int total = 0;
-        Instant cutoff = clock.instant().minus(properties.staleAfter());
+        Instant now = clock.instant();
+        Instant cutoff = now.minus(properties.staleAfter());
         // Lease outlives one interval comfortably, but expires fast enough for another instance to take over.
         Duration leaseTtl = properties.sweepInterval().multipliedBy(3);
         for (CityArea city : cities) {
@@ -69,7 +70,7 @@ public class StaleDriverSweeper {
             do {
                 candidates = store.staleCandidates(city.id(), cutoff, BATCH);
                 for (UUID driverId : candidates) {
-                    if (store.markStale(city.id(), driverId, cutoff)) {
+                    if (store.markStale(city.id(), driverId, cutoff, now)) {
                         marked++;
                     }
                 }

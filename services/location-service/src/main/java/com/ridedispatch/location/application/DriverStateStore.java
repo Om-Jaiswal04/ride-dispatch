@@ -2,7 +2,8 @@ package com.ridedispatch.location.application;
 
 import com.ridedispatch.common.domain.GeoPoint;
 import com.ridedispatch.common.domain.VehicleType;
-import com.ridedispatch.location.domain.DriverState;
+import com.ridedispatch.driverstate.DriverState;
+import com.ridedispatch.driverstate.DriverStateRedis;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Collection;
@@ -18,8 +19,7 @@ public interface DriverStateStore {
 
     void goOnline(String cityId, UUID driverId, VehicleType vehicleType, GeoPoint position, Instant at, Duration maxShift);
 
-    /** @return whether the driver was online */
-    boolean goOffline(String cityId, UUID driverId);
+    DriverStateRedis.GoOfflineResult goOffline(String cityId, UUID driverId);
 
     /** City of the driver's current shift, if on shift. */
     Optional<String> shiftCity(UUID driverId);
@@ -34,8 +34,8 @@ public interface DriverStateStore {
     /** Drivers whose last ping is at or before {@code cutoff}, oldest first. */
     List<UUID> staleCandidates(String cityId, Instant cutoff, int limit);
 
-    /** @return whether the driver was marked stale (false if a fresh ping arrived meanwhile) */
-    boolean markStale(String cityId, UUID driverId, Instant cutoff);
+    /** @return whether the driver was marked stale (false if a fresh ping arrived meanwhile, or not AVAILABLE) */
+    boolean markStale(String cityId, UUID driverId, Instant cutoff, Instant now);
 
     /** AVAILABLE drivers of a type within {@code radiusMeters}, nearest first. */
     List<GeoPoint> nearby(String cityId, VehicleType vehicleType, GeoPoint center, double radiusMeters, int limit);

@@ -23,6 +23,7 @@ include(
     "platform:common-jwt",
     "platform:common-security",
     "platform:common-test",
+    "platform:driver-state",
     "services:api-gateway",
     "services:location-service",
     "services:realtime-gateway",

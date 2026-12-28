@@ -5,7 +5,7 @@ import com.ridedispatch.common.domain.GeoPoint;
 import com.ridedispatch.common.domain.VehicleType;
 import com.ridedispatch.common.security.AuthenticatedUser;
 import com.ridedispatch.location.application.LocationService;
-import com.ridedispatch.location.domain.DriverState;
+import com.ridedispatch.driverstate.DriverState;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;

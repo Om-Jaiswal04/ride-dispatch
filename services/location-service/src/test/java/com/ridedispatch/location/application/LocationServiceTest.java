@@ -8,8 +8,9 @@ import com.ridedispatch.common.domain.VehicleType;
 import com.ridedispatch.common.events.DriverLocationPing;
 import com.ridedispatch.common.test.MutableClock;
 import com.ridedispatch.common.web.error.ApiException;
-import com.ridedispatch.location.domain.DriverState;
-import com.ridedispatch.location.domain.DriverStatus;
+import com.ridedispatch.driverstate.DriverState;
+import com.ridedispatch.driverstate.DriverStateRedis;
+import com.ridedispatch.driverstate.DriverStatus;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Duration;
 import java.time.Instant;
@@ -97,7 +98,9 @@ class LocationServiceTest {
         int shiftLookups;
 
         @Override public void goOnline(String c, UUID d, VehicleType t, GeoPoint p, Instant at, Duration s) { shifts.put(d, c); }
-        @Override public boolean goOffline(String c, UUID d) { return shifts.remove(d) != null; }
+        @Override public DriverStateRedis.GoOfflineResult goOffline(String c, UUID d) {
+            return shifts.remove(d) != null ? DriverStateRedis.GoOfflineResult.ENDED : DriverStateRedis.GoOfflineResult.WAS_NOT_ONLINE;
+        }
         @Override public Optional<String> shiftCity(UUID d) { return Optional.ofNullable(shifts.get(d)); }
         @Override public Map<UUID, String> shiftCities(Collection<UUID> ids) {
             shiftLookups++;
@@ -106,14 +109,14 @@ class LocationServiceTest {
             return r;
         }
         @Override public Optional<DriverState> state(String c, UUID d) {
-            return Optional.of(new DriverState(c, DriverStatus.AVAILABLE, VehicleType.ECONOMY, MG_ROAD, NOW, NOW));
+            return Optional.of(new DriverState(c, DriverStatus.AVAILABLE, VehicleType.ECONOMY, MG_ROAD, NOW, NOW, null, null));
         }
         @Override public UpdateResult updateLocation(String c, UUID d, GeoPoint p, Instant at, boolean inArea) {
             updates.put(d, new Update(p, inArea));
             return UpdateResult.APPLIED;
         }
         @Override public List<UUID> staleCandidates(String c, Instant cutoff, int limit) { return new ArrayList<>(); }
-        @Override public boolean markStale(String c, UUID d, Instant cutoff) { return false; }
+        @Override public boolean markStale(String c, UUID d, Instant cutoff, Instant now) { return false; }
         @Override public List<GeoPoint> nearby(String c, VehicleType t, GeoPoint center, double r, int limit) { return nearbyResult; }
         @Override public long availableCount(String c, VehicleType t) { return 0; }
         @Override public boolean tryAcquireLease(String n, String o, Duration ttl) { return true; }

@@ -7,7 +7,8 @@ import org.springframework.http.HttpStatus;
 public enum LocationErrorCode implements ErrorCode {
     OUTSIDE_SERVICE_AREA(HttpStatus.UNPROCESSABLE_CONTENT, "Outside service area"),
     LOCATION_REQUIRED(HttpStatus.BAD_REQUEST, "Location required"),
-    VEHICLE_NOT_REGISTERED(HttpStatus.FORBIDDEN, "Vehicle not registered");
+    VEHICLE_NOT_REGISTERED(HttpStatus.FORBIDDEN, "Vehicle not registered"),
+    DRIVER_ON_TRIP(HttpStatus.CONFLICT, "Driver on trip");
 
     private final HttpStatus status;
     private final String title;

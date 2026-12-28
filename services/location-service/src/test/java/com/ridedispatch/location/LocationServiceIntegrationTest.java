@@ -12,9 +12,10 @@ import com.ridedispatch.common.test.HttpTestClient.Response;
 import com.ridedispatch.common.test.KafkaContainerConfig;
 import com.ridedispatch.common.test.MutableClock;
 import com.ridedispatch.common.test.RedisContainerConfig;
+import com.ridedispatch.driverstate.DriverStateRedis;
 import com.ridedispatch.location.application.LocationService;
 import com.ridedispatch.location.application.StaleDriverSweeper;
-import com.ridedispatch.location.domain.DriverStatus;
+import com.ridedispatch.driverstate.DriverStatus;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Duration;
 import java.time.Instant;
@@ -37,6 +38,7 @@ import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.kafka.config.KafkaListenerEndpointRegistry;
 import org.springframework.kafka.core.KafkaAdmin;
 import org.springframework.kafka.core.KafkaTemplate;
@@ -113,6 +115,9 @@ class LocationServiceIntegrationTest {
     @Autowired
     private MeterRegistry meters;
 
+    @Autowired
+    private StringRedisTemplate redis;
+
     private HttpTestClient http;
     private UUID driver;
     private String driverToken;
@@ -159,6 +164,18 @@ class LocationServiceIntegrationTest {
         assertThat(offline.text("status")).isEqualTo("OFFLINE");
         assertThat(setAvailability(driverToken, Map.of("status", "OFFLINE")).status()).as("idempotent").isEqualTo(200);
         assertThat(http.get("/api/v1/drivers/me/availability", driverToken).text("status")).isEqualTo("OFFLINE");
+    }
+
+    @Test
+    void driversCannotGoOfflineDuringATrip() {
+        setAvailability(driverToken, Map.of("status", "AVAILABLE", "location", MG_ROAD));
+        new DriverStateRedis(redis).confirmOnTrip("blr", driver, UUID.randomUUID());
+
+        Response offline = setAvailability(driverToken, Map.of("status", "OFFLINE"));
+
+        assertThat(offline.status()).isEqualTo(409);
+        assertThat(offline.text("code")).isEqualTo("DRIVER_ON_TRIP");
+        assertThat(http.get("/api/v1/drivers/me/availability", driverToken).text("status")).isEqualTo("ON_TRIP");
     }
 
     @Test

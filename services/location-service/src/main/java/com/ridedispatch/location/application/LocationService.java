@@ -5,7 +5,8 @@ import com.ridedispatch.common.domain.VehicleType;
 import com.ridedispatch.common.events.DriverLocationPing;
 import com.ridedispatch.common.web.error.ApiException;
 import com.ridedispatch.location.domain.CityArea;
-import com.ridedispatch.location.domain.DriverState;
+import com.ridedispatch.driverstate.DriverState;
+import com.ridedispatch.driverstate.DriverStateRedis;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
@@ -85,9 +86,13 @@ public class LocationService {
         return store.state(city.id(), driverId).orElseThrow();
     }
 
-    /** Idempotent. */
+    /** Idempotent. Refused while the driver is on a trip. */
     public void goOffline(UUID driverId) {
-        store.shiftCity(driverId).ifPresent(city -> store.goOffline(city, driverId));
+        store.shiftCity(driverId).ifPresent(city -> {
+            if (store.goOffline(city, driverId) == DriverStateRedis.GoOfflineResult.REFUSED_ON_TRIP) {
+                throw new ApiException(LocationErrorCode.DRIVER_ON_TRIP, "You cannot go offline during a trip.");
+            }
+        });
     }
 
     public Optional<DriverState> currentState(UUID driverId) {
