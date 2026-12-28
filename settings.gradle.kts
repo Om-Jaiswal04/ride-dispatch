@@ -1,0 +1,24 @@
+pluginManagement {
+    includeBuild("build-logic")
+}
+
+plugins {
+    // Lets Gradle download a matching JDK toolchain on machines that don't have Java 25 installed.
+    id("org.gradle.toolchains.foojay-resolver-convention") version "1.0.0"
+}
+
+dependencyResolutionManagement {
+    repositoriesMode = RepositoriesMode.FAIL_ON_PROJECT_REPOS
+    repositories {
+        mavenCentral()
+    }
+}
+
+rootProject.name = "ride-dispatch"
+
+include(
+    "platform:common-domain",
+    "platform:common-events",
+    "platform:common-web",
+    "platform:common-test",
+)
