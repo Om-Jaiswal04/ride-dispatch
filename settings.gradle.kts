@@ -25,6 +25,7 @@ include(
     "platform:common-test",
     "platform:driver-state",
     "services:api-gateway",
+    "services:dispatch-service",
     "services:location-service",
     "services:realtime-gateway",
     "services:user-service",

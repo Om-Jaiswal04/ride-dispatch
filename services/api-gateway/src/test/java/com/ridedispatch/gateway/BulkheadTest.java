@@ -32,6 +32,7 @@ class BulkheadTest {
         registry.add("rd.services.user-service-url", TRIP_SERVICE::url);
         registry.add("rd.services.trip-service-url", TRIP_SERVICE::url);
         registry.add("rd.services.location-service-url", TRIP_SERVICE::url);
+        registry.add("rd.services.dispatch-service-url", TRIP_SERVICE::url);
         registry.add("rd.security.jwt.jwk-set-uri", () -> JWKS.uri().toString());
     }
 

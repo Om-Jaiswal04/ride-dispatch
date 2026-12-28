@@ -30,12 +30,14 @@ class ApiGatewayIntegrationTest {
     private static final StubBackend USER_SERVICE = new StubBackend("user-service");
     private static final StubBackend TRIP_SERVICE = new StubBackend("trip-service");
     private static final StubBackend LOCATION_SERVICE = new StubBackend("location-service");
+    private static final StubBackend DISPATCH_SERVICE = new StubBackend("dispatch-service");
 
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) {
         registry.add("rd.services.user-service-url", USER_SERVICE::url);
         registry.add("rd.services.trip-service-url", TRIP_SERVICE::url);
         registry.add("rd.services.location-service-url", LOCATION_SERVICE::url);
+        registry.add("rd.services.dispatch-service-url", DISPATCH_SERVICE::url);
         registry.add("rd.security.jwt.jwk-set-uri", () -> JWKS.uri().toString());
     }
 
@@ -45,6 +47,7 @@ class ApiGatewayIntegrationTest {
         USER_SERVICE.close();
         TRIP_SERVICE.close();
         LOCATION_SERVICE.close();
+        DISPATCH_SERVICE.close();
     }
 
     @LocalServerPort
@@ -118,6 +121,17 @@ class ApiGatewayIntegrationTest {
                 .isEqualTo("location-service");
         assertThat(http.get("/api/v1/drivers/nearby?lat=12.9&lng=77.6", token).text("backend")).isEqualTo("location-service");
         assertThat(http.get("/api/v1/drivers/nearby", null).status()).as("still needs a token").isEqualTo(401);
+    }
+
+    @Test
+    void offerRoutesGoToDispatchServiceAndInternalRoutesDoNotExist() {
+        String token = TOKENS.token(UUID.randomUUID(), "DRIVER");
+        assertThat(http.post("/api/v1/offers/" + UUID.randomUUID() + "/accept", null, token).text("backend"))
+                .isEqualTo("dispatch-service");
+        Response internal = http.post("/internal/v1/trips/" + UUID.randomUUID() + "/assignment",
+                Map.of("driverId", UUID.randomUUID().toString()), TOKENS.token(UUID.randomUUID(), "DISPATCHER"));
+        assertThat(internal.status()).as("service-to-service API is not exposed").isEqualTo(404);
+        assertThat(TRIP_SERVICE.received()).isEmpty();
     }
 
     @Test

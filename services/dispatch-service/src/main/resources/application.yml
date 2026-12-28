@@ -1,0 +1,73 @@
+spring:
+  application:
+    name: dispatch-service
+  threads:
+    virtual:
+      enabled: true
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    consumer:
+      group-id: dispatch-service
+      # Domain events: a new consumer group must not skip trips requested before it started.
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+    producer:   # notifications and dead letters
+      acks: "1"
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      properties:
+        linger.ms: 5
+        max.block.ms: 2000
+        request.timeout.ms: 3000
+        delivery.timeout.ms: 5000
+    listener:
+      concurrency: 3
+
+server:
+  port: ${PORT:8085}
+  shutdown: graceful
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  metrics:
+    tags:
+      application: ${spring.application.name}
+
+rd:
+  security:
+    jwt:
+      jwk-set-uri: ${JWK_SET_URI:http://localhost:8081/.well-known/jwks.json}
+      public-paths:
+        - /.well-known/oauth-protected-resource
+        - /actuator/health/**
+        - /actuator/info
+        - /actuator/prometheus
+        - /error
+  dispatch:
+    offer-timeout: 15s
+    search-radii-meters: [1000, 2500, 5000]
+    candidates-per-ring: 10
+    search-deadline: 120s
+    empty-search-retry: 5s
+    driver-freshness: 20s
+    claim-lease: 30s
+    confirm-retry: 2s
+    cities: [blr]
+  downstream:
+    trip-service-url: ${TRIP_SERVICE_URL:http://localhost:8082}
+    token-url: ${TOKEN_URL:http://localhost:8081/api/v1/auth/token}
+    client-id: dispatch-service
+    client-secret: ${DISPATCH_CLIENT_SECRET:local-dispatch-secret}
+    timeout: 3s

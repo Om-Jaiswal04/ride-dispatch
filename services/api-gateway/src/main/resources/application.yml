@@ -31,6 +31,11 @@ spring:
               uri: ${rd.services.location-service-url}
               predicates:
                 - Path=/api/v1/drivers/**
+            - id: dispatch-service
+              uri: ${rd.services.dispatch-service-url}
+              predicates:
+                - Path=/api/v1/offers/**
+          # Deliberately no route for /internal/** (service-to-service commands): unreachable from outside.
 
 server:
   port: ${PORT:8080}
@@ -55,6 +60,7 @@ rd:
     user-service-url: http://localhost:8081
     trip-service-url: http://localhost:8082
     location-service-url: http://localhost:8084
+    dispatch-service-url: http://localhost:8085
   security:
     jwt:
       jwk-set-uri: ${rd.services.user-service-url}/.well-known/jwks.json

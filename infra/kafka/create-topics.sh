@@ -25,8 +25,9 @@ create payment.events.v1    6  "retention.ms=$((7 * DAY))"
 create notifications.v1    12  "retention.ms=$DAY"
 create surge.v1             6  "cleanup.policy=compact"
 
-# Dead-letter topics. Spring Kafka's DeadLetterPublishingRecoverer publishes to the SAME partition number
-# as the source record by default, so each DLT needs at least as many partitions as its source.
+# Dead-letter topics, named <topic>.DLT (Topics.deadLetterOf). NOTE: Spring Kafka's DeadLetterPublishingRecoverer
+# defaults to "<topic>-dlt", so every consumer configures its destination explicitly. It publishes to the SAME
+# partition number as the source record, so each DLT needs at least as many partitions as its source.
 for spec in driver.location.v1:24 trip.events.v1:12 dispatch.events.v1:12 payment.events.v1:6 notifications.v1:12; do
   create "${spec%%:*}.DLT" "${spec##*:}" "retention.ms=$((14 * DAY))"
 done
