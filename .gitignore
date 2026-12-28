@@ -11,8 +11,14 @@ build/
 .classpath
 .project
 .settings/
-bin/
-out/
+# IDE build output — anchored to the root and module directories on purpose: an unanchored "out/" also matched every
+# hexagonal adapter/out/ source package and silently kept them out of git (fixed; CI now fails on ignored sources).
+/out/
+/*/out/
+/*/*/out/
+/bin/
+/*/bin/
+/*/*/bin/
 
 # Test tooling
 .jqwik-database
