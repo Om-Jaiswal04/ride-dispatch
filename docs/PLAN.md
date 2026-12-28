@@ -788,6 +788,7 @@ written.** Observability starts in Phase 0, not Phase 7.
 | 0 | ✅ Complete | Build + 80 tests incl. Testcontainers; Compose stack checked end to end (health, topics/retention, DB role isolation, localhost-only ports, Grafana→Prometheus) |
 | 1 | ✅ Complete | 220+ tests (unit, property-based, ArchUnit, Testcontainers integration, gateway with stub backends); `scripts/smoke-phase1.sh` — 17 end-to-end checks through the gateway against real services and infrastructure |
 | 2 | ✅ Complete | 279 tests; 5,000-driver simulation (no ramp-up) — 1,250 pings/s, ingest lag p99 9.5 ms, vanished drivers hidden in 26 s, Grafana dashboard verified — see [BENCHMARKS.md](BENCHMARKS.md) |
+| 3 | ✅ Complete | 335 tests incl. the 1,000 × 300 concurrency showcase (mutation-checked); 4 full-system runs, every one consistent between trips_db and Redis; time-to-first-offer p99 0.71 s with supply ≥ demand — see [BENCHMARKS.md](BENCHMARKS.md) |
 
 ### 16.2 Implementation log
 
@@ -828,6 +829,21 @@ is the delta.)
   [ADR-0015](adr/0015-bounded-concurrency-load-shedding.md), [BENCHMARKS.md](BENCHMARKS.md).
 - **Hide-time bound corrected:** worst case is stale threshold + sweep delay + sweep duration (measured 26 s), not 25 s.
 
+**Phase 3**
+- **Shared live-state module:** location-service and dispatch-service both change driver state, so the key schema and
+  every Lua script live in `platform/driver-state` (one place for the invariants) instead of dispatch calling
+  location-service for each reservation.
+- **Service identity added** (not in the plan): OAuth2 client credentials in user-service, DISPATCHER role,
+  `/internal/**` unrouted → [ADR-0016](adr/0016-service-identity-client-credentials.md).
+- **No Resilience4j yet:** trip-service calls use few bounded retries with exact semantics (409 final, exhausted =
+  unknown); a circuit breaker moves to Phase 7.
+- **Offer push** uses broadcast consumption (every realtime node reads all notifications) plus a pull endpoint
+  (`GET /api/v1/offers/current`); per-node routing is a Phase 8 optimization.
+- **Dispatch scheduling** with visibility-lease due queues and per-session locks →
+  [ADR-0017](adr/0017-crash-safe-dispatch-scheduling.md); trip-service reconciler as the final safety net.
+- **Contention-aware search** and **drained pollers** added after the first full-system run ([BENCHMARKS.md](BENCHMARKS.md)).
+- **dispatch-service runs on port 8086** (8085 is Kafka UI).
+
 **Gotchas found by tests (worth knowing)**
 - JDK `Instant.now()` has nanosecond resolution, PostgreSQL `timestamptz` microseconds, and pgjdbc rounds half-up: a
   stored expiry could land 0.5 µs after the computed one, making a boundary test fail intermittently. Fix: application
@@ -846,6 +862,16 @@ is the delta.)
 - `String.format("%.1f", 359.97)` is `"360.0"` — round before range-limiting values that go on the wire.
 - ArchUnit fails rules that match no classes (`failOnEmptyShould`) — it caught a copied rule pointing at a package
   the service doesn't have.
+- **An unanchored `.gitignore` entry `out/` silently excluded every hexagonal `adapter/out/` package from git** for two
+  phases; local builds passed because the files existed on disk. Found when a `git rm` failed; fixed, history
+  verified with a fresh clone, and `scripts/check-ignored-sources.sh` now runs in CI.
+- Spring Kafka 4's `DeadLetterPublishingRecoverer` publishes to `<topic>-dlt`, not `<topic>.DLT`; with broker
+  auto-creation off, the default would block a partition forever on a poison event. Set the destination explicitly.
+- Kafka producers reject `delivery.timeout.ms < linger.ms + request.timeout.ms` at construction time.
+- Generating an idempotency key *inside* a retry lambda gives every retry a new key — exactly what idempotency keys
+  exist to prevent.
+- Check what a test actually exercises before trusting a green run: the system showcase did not catch a single-layer
+  reservation bug because two other layers still protected it (the unit race test did).
 
 ---
 

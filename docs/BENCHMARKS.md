@@ -59,3 +59,51 @@ Notes:
   driver sweep adds ~1 s). The earlier "25 s" estimate ignored the sweep duration.
 - Pings are applied with one Redis round trip each. Pipelining is planned for Phase 8 and will be measured against
   this baseline.
+
+## Phase 3 — dispatch, 300 drivers × 1,000 riders at once (2026-12-28)
+
+Full system as separate processes (user, trip, gateway, location, realtime, dispatch) on Compose infrastructure. The
+simulator's drivers stream pings, receive offers over their WebSocket and accept 90% after 0–3 s (else decline); riders
+request through the gateway and poll their ride. Area: 2 km × 2 km (everyone competes for the same drivers). Vehicle
+mix 70/20/10 for drivers (and, from run 2, riders). After every run: `scripts/check_dispatch_consistency.py`.
+
+```bash
+java -Xmx1g -jar simulator/build/libs/simulator-0.1.0-SNAPSHOT.jar --rd.simulator.drivers=300 \
+  --rd.simulator.riders=1000 --rd.simulator.rider-mode=BURST --rd.simulator.duration=4m \
+  --rd.simulator.area.min-lat=12.965 --rd.simulator.area.max-lat=12.983 \
+  --rd.simulator.area.min-lng=77.595 --rd.simulator.area.max-lng=77.613
+```
+
+| | Run 1 | Run 2 | Run 3 | Supply > demand (300 drivers, 250 riders) |
+|---|---|---|---|---|
+| Change | baseline | contention re-search, rider fixes | + drained pollers | same as run 3 |
+| Rides requested / client errors | 999 / 1 | 1,000 / 0 | 1,000 / 0 | 250 / 0 |
+| Assigned / no driver found | 210 / 790 ¹ | 300 / 700 | 300 / 700 | 250 / 0 |
+| **Time to first offer** (dispatch, p50 / p95 / p99) | 7.2 / 11.5 / 12.9 s ² | 1.1 / 2.6 / 4.8 s | 1.3 / 3.8 / 5.0 s | **0.38 / 0.63 / 0.71 s** |
+| Time to assign (dispatch, p50 / p99, includes driver think time) | 8.6 / 15.7 s ² | 3.0 / 6.4 s | 3.4 / 7.1 s | 2.1 / 5.5 s |
+| Rider-observed time to assign p50 | 13.6 s | 4.6 s | 5.1 s | 2.6 s |
+| Rider polls / requests shed by trip-service | ~176k / 4,699 | ~21.6k / 1,053 | — / 823 | — |
+| Outbox lag (max) | 0.17 s | — | 0.27 s | — |
+| **Consistency check** | ✅ | ✅ | ✅ | ✅ |
+
+Notes:
+1. Run 1 riders all requested ECONOMY, and only 210 of the 300 drivers are ECONOMY: 210 was full capacity.
+2. Run 1 numbers are upper bucket bounds read from the service; the other runs use Prometheus `histogram_quantile`
+   (interpolated). Run 3 was first misread the run-1 way (2.1 / 5.7 s) — the method matters when comparing runs.
+
+What the runs taught:
+- **Contention on the nearest drivers** (run 1): each ring looked at the 10 nearest drivers; in a burst, sessions that
+  lost all 10 to other sessions waited 5 s although free drivers existed further out. Fix: search the ring again when
+  every candidate was lost to a race (reserved drivers have left the index).
+- **The oversubscribed tail is supply, not speed** (runs 2–3): with 1,000 riders for 300 drivers, late first offers
+  come from drivers freed by declines after their think time. Draining the due queue (run 3) removed a real 250
+  sessions/s ceiling but did not move that tail — measured to be sure.
+- **System latency** (supply > demand): time-to-first-offer p99 0.71 s — PLAN target p99 < 2 s met.
+- **Fixed-rate polling is a load generator**: 1,000 riders polling every 0.5 s made trip-service shed thousands of
+  requests; backoff cut polls 8×. Phase 4 replaces polling with push.
+
+### Concurrency showcase (CI, every build)
+
+`ConcurrencyShowcaseTest`: 1,000 trips and 300 drivers in one 1.1 km square, all at once, drivers accept after
+0–300 ms and decline 10%. Result every run: 300 assignments to 300 distinct drivers, 0 double offers, 700
+NO_DRIVER_FOUND, live state identical to the (fake) source of truth; settles in ~25 s (the configured deadline).

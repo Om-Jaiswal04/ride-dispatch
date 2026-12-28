@@ -9,14 +9,17 @@ foreseen in the plan get the next free number from 0013.
 |---|---|---|
 | [0001](0001-microservices-in-a-monorepo.md) | Independently deployable services in one Gradle monorepo, introduced incrementally | Accepted |
 | [0002](0002-redis-geo-live-driver-index.md) | Live driver state in Redis GEO + hashes, mutated only through Lua scripts | Accepted |
+| [0005](0005-transactional-outbox.md) | Trip events through a transactional outbox, one ordered relay | Accepted |
 | [0006](0006-hand-rolled-trip-state-machine.md) | Trip lifecycle as a hand-rolled transition table inside the aggregate | Accepted |
+| [0007](0007-sync-commands-async-facts.md) | Synchronous commands for answers someone waits on; events for facts | Accepted |
+| [0008](0008-lua-driver-reservation.md) | Atomic driver reservation in Redis, defense in depth | Accepted |
 | [0009](0009-mvc-virtual-threads-webflux-at-the-edge.md) | Spring MVC + virtual threads for services; WebFlux only at the edge | Accepted |
 | [0010](0010-database-per-service.md) | One database and one database role per service | Accepted |
 | [0011](0011-self-issued-rs256-jwt.md) | user-service issues RS256 JWTs; every service validates via JWKS | Accepted |
 | [0013](0013-plain-sql-with-jdbcclient.md) | Plain SQL with JdbcClient instead of JPA | Accepted |
 | [0014](0014-idempotent-ride-requests.md) | Idempotent ride requests enforced in the database, in the trip's transaction | Accepted |
 | [0015](0015-bounded-concurrency-load-shedding.md) | Bound concurrency explicitly: load shedding, gateway bulkheads, client backoff | Accepted |
+| [0016](0016-service-identity-client-credentials.md) | Service identity with OAuth2 client credentials | Accepted |
+| [0017](0017-crash-safe-dispatch-scheduling.md) | Dispatch sessions in Redis with visibility-lease due queues | Accepted |
 
-Still planned: H3 for surge (0003), Kafka backbone (0004), transactional
-outbox (0005), sync-for-commands/async-for-facts (0007), Lua driver reservation (0008),
-signed quotes (0012).
+Still planned: H3 for surge (0003), Kafka backbone (0004), signed quotes (0012).

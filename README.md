@@ -21,7 +21,8 @@ Gradle 9.9 · Testcontainers 2 · Docker Compose → Kubernetes
 | 0 — Foundations | Build system, platform libraries, local infra, CI | ✅ Complete |
 | 1 — Walking skeleton | user-service, trip-service, api-gateway | ✅ Complete — verified end to end through the gateway |
 | 2 — Location pipeline | realtime-gateway, location-service, simulator, Grafana dashboard | ✅ Complete — 5,000 drivers, ingest p99 9.5 ms ([benchmarks](docs/BENCHMARKS.md)) |
-| 3 — Dispatch core | dispatch-service, outbox, driver reservation | ⏳ Next |
+| 3 — Dispatch core | dispatch-service, transactional outbox, atomic driver reservation, offers, service identity | ✅ Complete — 1,000 riders × 300 drivers, 0 double assignments ([benchmarks](docs/BENCHMARKS.md)) |
+| 4 — Trip lifecycle | arrive / start / complete, rider push, driver cancel | ⏳ Next |
 
 See the [roadmap](docs/PLAN.md#16-phased-roadmap) and [implementation notes](docs/PLAN.md#162-implementation-log).
 
@@ -65,6 +66,7 @@ Each in its own terminal (`bootRun` uses the `local` profile: ephemeral signing 
 
 ./gradlew :services:location-service:bootRun   # :8084
 ./gradlew :services:realtime-gateway:bootRun   # :8083  <- driver WebSockets connect here
+./gradlew :services:dispatch-service:bootRun   # :8086  (matching; uses the local dispatch-service client secret)
 
 scripts/smoke-phase1.sh                     # end-to-end check through the gateway (17 checks)
 ```
@@ -77,8 +79,10 @@ docker compose -f infra/docker-compose.yml --profile obs up -d       # + Prometh
 # Grafana → "Ride Dispatch / Location Pipeline": http://localhost:3000/d/location-pipeline
 ```
 
-Simulated drivers sign up (accounts are reused across runs), log in, go online over REST and stream a ping every 4 s
-over the WebSocket. `--rd.simulator.ramp-up=0s` starts them all at once (reconnect-storm test);
+Simulated drivers sign up (accounts are reused across runs), log in, go online over REST, stream a ping every 4 s
+over the WebSocket and answer pushed offers (accept with probability `accept-probability`, else decline). Add riders
+with `--rd.simulator.riders=1000 --rd.simulator.rider-mode=BURST` (all at once) or `STEADY` (repeat, hold, cancel).
+After a run, `scripts/check_dispatch_consistency.py` cross-checks trips_db against Redis. `--rd.simulator.ramp-up=0s` starts them all at once (reconnect-storm test);
 `--rd.simulator.go-offline-on-exit=false` makes them vanish abruptly (stale-detection test).
 
 ### Try it
@@ -100,14 +104,16 @@ curl -s -X POST $GW/api/v1/rides -H "Authorization: Bearer $TOKEN" -H 'Idempoten
 | Account | `GET /api/v1/users/me` |
 | Rides (rider) | `POST /api/v1/rides` (requires `Idempotency-Key`), `GET /api/v1/rides/{id}`, `POST /api/v1/rides/{id}/cancel`, `GET /api/v1/riders/me/rides?limit=&cursor=` |
 | Drivers | `PUT/GET /api/v1/drivers/me/availability` (driver), `GET /api/v1/drivers/nearby?lat=&lng=&vehicleType=` (rider map) |
-| Driver WebSocket | `ws://localhost:8083/ws/driver` with `Authorization: Bearer …`; send `{"type":"LOC","lat":..,"lng":..,"heading":..,"speed":..,"ts":..}` every ~4 s |
+| Driver WebSocket | `ws://localhost:8083/ws/driver` with `Authorization: Bearer …`; send `{"type":"LOC","lat":..,"lng":..,"heading":..,"speed":..,"ts":..}` every ~4 s; receive `{"type":"OFFER",...}` / `{"type":"OFFER_CLOSED",...}` |
+| Offers (driver) | `POST /api/v1/offers/{id}/accept` (200 ASSIGNED / 202 CONFIRMING / 409), `POST /api/v1/offers/{id}/decline`, `GET /api/v1/offers/current` |
+| Service tokens | `POST /api/v1/auth/token` (OAuth2 client credentials, form-encoded) — for services only |
 
 Errors are always `application/problem+json` with a stable `code` (e.g. `RIDE_ALREADY_ACTIVE`, `INVALID_CREDENTIALS`).
 
 | Local endpoint | URL / address | Credentials |
 |---|---|---|
 | **API gateway** | http://localhost:8080 | JWT from `/api/v1/auth/login` |
-| user-service / trip-service / location-service | http://localhost:8081 / :8082 / :8084 (direct; prefer the gateway) | JWT |
+| user-service / trip-service / location-service / dispatch-service | http://localhost:8081 / :8082 / :8084 / :8086 (direct; prefer the gateway) | JWT |
 | realtime-gateway (WebSocket) | ws://localhost:8083/ws/driver | driver JWT |
 | PostgreSQL | `localhost:5432` — `users_db`, `trips_db`, `payments_db` | one role per service, e.g. `trip_service` / `trip_service` |
 | Redis | `localhost:6379` | — |
@@ -130,14 +136,16 @@ platform/
   common-jwt/           JWT claim names + validation rules (web-stack independent); test token issuer + JWKS server
   common-security/      Servlet JWT resource server (auto-configured): 401/403 Problem Details, AuthenticatedUser
   common-test/          Testcontainers configs, MutableClock, HttpTestClient
+  driver-state/         Live driver state in Redis: key schema + the Lua scripts that are the only way to change it
 services/
   api-gateway/          Spring Cloud Gateway (WebFlux): routing, edge JWT check, edge Problem Details
   user-service/         Accounts, bcrypt, RS256 access tokens, rotating refresh tokens, JWKS
   trip-service/         Trip state machine, idempotent ride requests, history (keyset pagination)
   location-service/     Driver shifts, Kafka ping ingest → Redis GEO via Lua, stale sweeper, rider map
-  realtime-gateway/     Driver WebSocket edge (WebFlux): auth, validation, throttling → Kafka
+  realtime-gateway/     Driver WebSocket edge (WebFlux): auth, validation, throttling → Kafka; pushes offers
+  dispatch-service/     Matching: sessions, rings, atomic reservation, offers, assignment via trip-service
 simulator/              Thousands of simulated drivers through the public APIs (virtual threads)
-scripts/                End-to-end smoke tests
+scripts/                End-to-end smoke test, dispatch consistency checker, ignored-sources guard
 infra/
   docker-compose.yml    Local infrastructure
   postgres/init/        Database-per-service bootstrap (one role per service, cross-DB access revoked)

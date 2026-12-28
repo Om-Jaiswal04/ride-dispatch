@@ -88,7 +88,9 @@ flowchart TB
 | api-gateway (routing, edge JWT check, edge Problem Details) | 1 | ✅ Done |
 | realtime-gateway, location-service, simulator, Location Pipeline dashboard | 2 | ✅ Done (5,000-driver run, see BENCHMARKS.md) |
 | Load shedding (services) + bulkheads (gateway) | 2 | ✅ Done (ADR-0015) |
-| dispatch-service | 3 | ⏳ Next |
+| driver-state module, transactional outbox, service identity | 3 | ✅ Done |
+| dispatch-service (matching, offers, assignment) + offer push | 3 | ✅ Done (1,000 × 300 showcase; full-system runs consistent) |
+| Trip lifecycle (arrive/start/complete), rider push | 4 | ⏳ Next |
 | pricing-service | 5 | — |
 | payment-service | 6 | — |
 
@@ -139,12 +141,41 @@ sequenceDiagram
     end
 ```
 
+### Dispatch (Phase 3)
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant T as trip-service
+    participant K as Kafka trip.events.v1
+    participant D as dispatch-service
+    participant X as Redis (driver-state)
+    participant R as realtime-gateway
+    participant Dr as Driver app
+    T->>T: TX: trip SEARCHING + outbox row
+    T-)K: relay (advisory lock, ordered): TripRequested
+    K-)D: TripRequested → session (if absent) + due now
+    D->>X: GEOSEARCH ring 1 km → reserve-driver.lua (AVAILABLE→OFFERED, offer 15 s)
+    D-)R: notifications.v1 OFFER (key = driver)
+    R-->>Dr: {"type":"OFFER", ...}
+    Dr->>D: POST /api/v1/offers/{id}/accept (via api-gateway)
+    D->>X: accept-offer.lua (PENDING→ACCEPTED)
+    D->>T: POST /internal/v1/trips/{id}/assignment (DISPATCHER token)
+    T->>T: TX: DRIVER_ASSIGNED (+ unique "one active trip per driver") + outbox
+    T-->>D: 200
+    D->>X: confirm-on-trip.lua (ON_TRIP)
+    D-->>Dr: 200 ASSIGNED
+    Note over D,X: decline / expiry → next nearest driver; empty rings → retry; deadline → no-driver-found
+```
+
 ## Cross-cutting conventions (already enforced)
 
 - **Errors:** every servlet service returns `application/problem+json` with a stable `code`, the request
   `instance`, and `traceId` when tracing is active (`platform/common-web`).
-- **Events:** every Kafka record carries the `EventEnvelope`; the record key is the aggregate id; `traceparent`
-  travels in headers (`platform/common-events`).
+- **Events:** every Kafka record carries the `EventEnvelope`; the record key is the aggregate id; trip events come
+  from a transactional outbox (at-least-once, ordered per trip); consumers are idempotent; malformed events go to
+  `<topic>.DLT`.
+- **Service identity:** service-to-service calls carry OAuth2 client-credentials tokens with service roles.
 - **Ids:** UUIDv7 (time-ordered) for primary keys and event ids.
 - **Null-safety:** packages are `@NullMarked` (JSpecify); nullable values are explicitly `@Nullable`.
 - **Infra drift:** test container images and Kafka topics are checked against Compose and the topic script in CI.
