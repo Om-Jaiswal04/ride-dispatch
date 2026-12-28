@@ -789,6 +789,7 @@ written.** Observability starts in Phase 0, not Phase 7.
 | 1 | ✅ Complete | 220+ tests (unit, property-based, ArchUnit, Testcontainers integration, gateway with stub backends); `scripts/smoke-phase1.sh` — 17 end-to-end checks through the gateway against real services and infrastructure |
 | 2 | ✅ Complete | 279 tests; 5,000-driver simulation (no ramp-up) — 1,250 pings/s, ingest lag p99 9.5 ms, vanished drivers hidden in 26 s, Grafana dashboard verified — see [BENCHMARKS.md](BENCHMARKS.md) |
 | 3 | ✅ Complete | 335 tests incl. the 1,000 × 300 concurrency showcase (mutation-checked); 4 full-system runs, every one consistent between trips_db and Redis; time-to-first-offer p99 0.71 s with supply ≥ demand — see [BENCHMARKS.md](BENCHMARKS.md) |
+| 4 | ✅ Complete | 371 tests (start-code lockout, fees, re-dispatch, release-on-completion, idle-close race — mutation-checked where it matters; V3 migration tested on populated data); 300 trips completed end to end by simulator v3 with 0 client errors, consistent; `DRIVER_LOCATION` to the rider p50 13 ms / p99 17 ms; ops map snapshots verified moving — see [BENCHMARKS.md](BENCHMARKS.md) |
 
 ### 16.2 Implementation log
 
@@ -844,6 +845,28 @@ is the delta.)
 - **Contention-aware search** and **drained pollers** added after the first full-system run ([BENCHMARKS.md](BENCHMARKS.md)).
 - **dispatch-service runs on port 8086** (8085 is Kafka UI).
 
+**Phase 4**
+- **Start code (OTP):** 4 digits from `SecureRandom`, issued by trip-service at assignment and shown only in the
+  rider's `GET /rides/{id}` (never in events or pushes). Compared in constant time; wrong attempts are persisted and
+  the start locks after 5 (the driver must then cancel; a support override is future work). Re-dispatch issues a new code.
+- **Cancellation fee:** free for 2 minutes after assignment, then the city's flat fee (blr: ₹50). Recorded on the
+  trip; collecting it is the payment saga's job (Phase 6). A driver cancelling *after* arrival ends the ride as a
+  no-show with no fee yet (also Phase 6).
+- **Final fare** = fare card over the straight-line distance pickup → *actual* end point × 1.35 road factor, times
+  the trip's surge. No route recording yet (odometer/OSRM: Phase 8).
+- **Live location to the rider** without the planned "connection registry + Redis pub/sub per node": the rider id
+  lives in the driver's live state and comes back from the ping script, and pushes reuse the Kafka broadcast that
+  already carries offers → [ADR-0018](adr/0018-rider-realtime-updates.md). No extra throttle: pings are already
+  ≥ 1 s apart per connection (realtime-gateway) and ~4 s in practice.
+- **Rider status pushes** come from `trip.events.v1` consumed by realtime-gateway (allow-listed `TRIP_UPDATE`), not
+  from trip-service writing notifications (ADR-0018).
+- **The map is an operations view** (new OPERATOR role, provisioned, never self-signup) that polls a 1-s shared
+  snapshot every 2 s, instead of a public page over WebSocket. The snapshot is one SCAN + pipelined HGETALL per city
+  per second however many operators watch; bandwidth (~170 B per driver per poll) would need deltas or compression at
+  larger fleets.
+- **Simulator v3** drives full trips (and the unhappy paths: hand-backs, wrong codes, no-shows, rider cancels) and
+  drains in-flight rides at the end.
+
 **Gotchas found by tests (worth knowing)**
 - JDK `Instant.now()` has nanosecond resolution, PostgreSQL `timestamptz` microseconds, and pgjdbc rounds half-up: a
   stored expiry could land 0.5 µs after the computed one, making a boundary test fail intermittently. Fix: application
@@ -872,6 +895,14 @@ is the delta.)
   exist to prevent.
 - Check what a test actually exercises before trusting a green run: the system showcase did not catch a single-layer
   reservation bug because two other layers still protected it (the unit race test did).
+- Reactor's `timeout()` on a WebSocket `receive()` cancels the inbound stream, and Reactor Netty answers that by
+  closing the connection itself (status 1005) — racing the intended 4002 close. Invisible with one socket; 20 idle
+  sockets lost the race every run. Use a watchdog that closes first (realtime-gateway `UserSocketHandler`).
+- A property test asserting "a refused command changes nothing" correctly failed on wrong start codes, which must
+  persist a failure count. The model now states that exact side effect; the repository's "nothing to save" shortcut
+  (no new transitions → skip the UPDATE) had to go for the same reason.
+- An ops query must not trust a deleted-in-between key: SCAN then HGETALL sees drivers that went offline in between —
+  empty hashes are skipped.
 
 ---
 

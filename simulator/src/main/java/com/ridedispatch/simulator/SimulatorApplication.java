@@ -38,11 +38,12 @@ public class SimulatorApplication implements CommandLineRunner {
         ApiClient api = new ApiClient(properties.gatewayUrl());
         HttpClient wsClient = HttpClient.newHttpClient();
         Stats stats = new Stats();
+        StartCodes codes = new StartCodes();
         log.info("Simulating {} drivers against {} / {} for {}", properties.drivers(), properties.gatewayUrl(),
                 properties.realtimeUrl(), properties.duration().isZero() ? "ever" : properties.duration());
 
         try (ExecutorService threads = Executors.newVirtualThreadPerTaskExecutor()) {
-            List<SimulatedDriver> drivers = setUp(api, wsClient, stats, threads);
+            List<SimulatedDriver> drivers = setUp(api, wsClient, stats, codes, threads);
             long rampMs = properties.rampUp().toMillis();
             for (int i = 0; i < drivers.size(); i++) {
                 SimulatedDriver driver = drivers.get(i);
@@ -59,7 +60,7 @@ public class SimulatorApplication implements CommandLineRunner {
             }
             log.info("Starting drivers over {}", properties.rampUp());
 
-            List<SimulatedRider> riders = setUpRiders(api, stats, threads);
+            List<SimulatedRider> riders = setUpRiders(api, stats, codes, threads);
             if (!riders.isEmpty()) {
                 threads.submit(() -> {
                     try {
@@ -79,6 +80,18 @@ public class SimulatorApplication implements CommandLineRunner {
                 log.info("stats: {}", stats.line());
             }
 
+            riders.forEach(SimulatedRider::stopRequesting);
+            Instant drainEnd = Instant.now().plus(properties.drainTimeout());
+            if (stats.ridesInFlight.get() > 0) {
+                log.info("Draining: no new rides; waiting up to {} for {} rides in flight", properties.drainTimeout(),
+                        stats.ridesInFlight.get());
+            }
+            while (stats.ridesInFlight.get() > 0 && Instant.now().isBefore(drainEnd)) {
+                Thread.sleep(2_000);
+                if (Instant.now().getEpochSecond() % 10 < 2) {
+                    log.info("stats: {}", stats.line());
+                }
+            }
             riders.forEach(SimulatedRider::stop);
             log.info("Stopping ({})", properties.goOfflineOnExit() ? "drivers go offline" : "abrupt: drivers just disappear");
             Semaphore permits = new Semaphore(properties.setupConcurrency());
@@ -102,7 +115,7 @@ public class SimulatorApplication implements CommandLineRunner {
         }
     }
 
-    private List<SimulatedRider> setUpRiders(ApiClient api, Stats stats, ExecutorService threads) throws Exception {
+    private List<SimulatedRider> setUpRiders(ApiClient api, Stats stats, StartCodes codes, ExecutorService threads) throws Exception {
         Semaphore permits = new Semaphore(properties.setupConcurrency());
         List<Future<SimulatedRider>> futures = new ArrayList<>();
         for (int i = 0; i < properties.riders(); i++) {
@@ -112,7 +125,7 @@ public class SimulatorApplication implements CommandLineRunner {
                 try {
                     Retry.withBackoff(properties.maxAttempts(), () -> api.ensureRiderAccount(account, properties.password()));
                     ApiClient.Tokens tokens = Retry.withBackoff(properties.maxAttempts(), () -> api.login(account.email(), properties.password()));
-                    return new SimulatedRider(account, tokens, api, properties, stats);
+                    return new SimulatedRider(account, tokens, api, properties, stats, codes);
                 } finally {
                     permits.release();
                 }
@@ -134,7 +147,8 @@ public class SimulatorApplication implements CommandLineRunner {
     }
 
     /** Sign up (if needed) and log in every driver, with bounded concurrency (bcrypt is deliberately slow). */
-    private List<SimulatedDriver> setUp(ApiClient api, HttpClient wsClient, Stats stats, ExecutorService threads) throws Exception {
+    private List<SimulatedDriver> setUp(ApiClient api, HttpClient wsClient, Stats stats, StartCodes codes, ExecutorService threads)
+            throws Exception {
         Instant started = Instant.now();
         Semaphore permits = new Semaphore(properties.setupConcurrency());
         List<Future<SimulatedDriver>> futures = new ArrayList<>();
@@ -145,7 +159,7 @@ public class SimulatorApplication implements CommandLineRunner {
                 try {
                     Retry.withBackoff(properties.maxAttempts(), () -> api.ensureDriverAccount(account, properties.password()));
                     ApiClient.Tokens tokens = Retry.withBackoff(properties.maxAttempts(), () -> api.login(account, properties.password()));
-                    return new SimulatedDriver(account, tokens, api, wsClient, properties, stats);
+                    return new SimulatedDriver(account, tokens, api, wsClient, properties, stats, codes);
                 } finally {
                     permits.release();
                 }

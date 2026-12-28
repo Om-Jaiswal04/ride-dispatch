@@ -22,7 +22,7 @@ Gradle 9.9 · Testcontainers 2 · Docker Compose → Kubernetes
 | 1 — Walking skeleton | user-service, trip-service, api-gateway | ✅ Complete — verified end to end through the gateway |
 | 2 — Location pipeline | realtime-gateway, location-service, simulator, Grafana dashboard | ✅ Complete — 5,000 drivers, ingest p99 9.5 ms ([benchmarks](docs/BENCHMARKS.md)) |
 | 3 — Dispatch core | dispatch-service, transactional outbox, atomic driver reservation, offers, service identity | ✅ Complete — 1,000 riders × 300 drivers, 0 double assignments ([benchmarks](docs/BENCHMARKS.md)) |
-| 4 — Trip lifecycle | arrive / start / complete, rider push, driver cancel | ⏳ Next |
+| 4 — Trip lifecycle | arrive / start code / complete, fees, re-dispatch, rider push, live ops map | ✅ Complete — 300 full trips, driver position to rider in 13 ms p50 ([benchmarks](docs/BENCHMARKS.md)) |
 
 See the [roadmap](docs/PLAN.md#16-phased-roadmap) and [implementation notes](docs/PLAN.md#162-implementation-log).
 
@@ -80,8 +80,12 @@ docker compose -f infra/docker-compose.yml --profile obs up -d       # + Prometh
 ```
 
 Simulated drivers sign up (accounts are reused across runs), log in, go online over REST, stream a ping every 4 s
-over the WebSocket and answer pushed offers (accept with probability `accept-probability`, else decline). Add riders
-with `--rd.simulator.riders=1000 --rd.simulator.rider-mode=BURST` (all at once) or `STEADY` (repeat, hold, cancel).
+over the WebSocket and answer pushed offers (accept with probability `accept-probability`, else decline). An accepted
+ride is driven end to end: to the pickup, `arrived`, `start` with the code the simulated rider shares in-process,
+to the drop-off, `complete`. A few drivers hand rides back, type a wrong code first or (when no code comes) cancel as
+a no-show; a few riders cancel. Add riders with `--rd.simulator.riders=1000 --rd.simulator.rider-mode=BURST` (all at
+once) or `STEADY` (repeat with random gaps). At the end, riders stop requesting and in-flight rides get
+`drain-timeout` (3 min) to finish.
 After a run, `scripts/check_dispatch_consistency.py` cross-checks trips_db against Redis. `--rd.simulator.ramp-up=0s` starts them all at once (reconnect-storm test);
 `--rd.simulator.go-offline-on-exit=false` makes them vanish abruptly (stale-detection test).
 
@@ -102,9 +106,12 @@ curl -s -X POST $GW/api/v1/rides -H "Authorization: Bearer $TOKEN" -H 'Idempoten
 |---|---|
 | Auth (public) | `POST /api/v1/auth/signup`, `/login`, `/refresh`, `/logout`; `GET /.well-known/jwks.json` |
 | Account | `GET /api/v1/users/me` |
-| Rides (rider) | `POST /api/v1/rides` (requires `Idempotency-Key`), `GET /api/v1/rides/{id}`, `POST /api/v1/rides/{id}/cancel`, `GET /api/v1/riders/me/rides?limit=&cursor=` |
+| Rides (rider) | `POST /api/v1/rides` (requires `Idempotency-Key`), `GET /api/v1/rides/{id}` (includes the 4-digit `startCode` while a driver is on the way — shown to the rider only), `POST /api/v1/rides/{id}/cancel` (fee after the 2-minute free window), `GET /api/v1/riders/me/rides?limit=&cursor=` |
+| Rides (driver) | `GET /api/v1/rides/{id}`, `POST /api/v1/rides/{id}/arrived`, `/start` `{"code":"1234"}` (422 `INVALID_START_CODE` with `remainingAttempts`; 409 `START_CODE_LOCKED` after 5), `/complete` `{"end":{lat,lng}}` (final fare from the actual end point), `/cancel` (before arrival: the ride is re-dispatched) |
 | Drivers | `PUT/GET /api/v1/drivers/me/availability` (driver), `GET /api/v1/drivers/nearby?lat=&lng=&vehicleType=` (rider map) |
-| Driver WebSocket | `ws://localhost:8083/ws/driver` with `Authorization: Bearer …`; send `{"type":"LOC","lat":..,"lng":..,"heading":..,"speed":..,"ts":..}` every ~4 s; receive `{"type":"OFFER",...}` / `{"type":"OFFER_CLOSED",...}` |
+| Driver WebSocket | `ws://localhost:8083/ws/driver` with `Authorization: Bearer …` (or `?access_token=`); send `{"type":"LOC","lat":..,"lng":..,"heading":..,"speed":..,"ts":..}` every ~4 s; receive `OFFER`, `OFFER_CLOSED`, `TRIP_UPDATE` |
+| Rider WebSocket | `ws://localhost:8083/ws/rider` (rider JWT); receive-only: `TRIP_UPDATE` `{tripId, event, status, at, ...}` on every status change and `DRIVER_LOCATION` `{tripId, driverId, lat, lng, heading, at}` while a driver is assigned; send `{"type":"PING"}` (→ `PONG`) at least every 60 s |
+| Operations | `GET /api/v1/ops/drivers?city=blr` (OPERATOR): every on-shift driver with exact position, status and trip; live map at http://localhost:8080/ops/map.html |
 | Offers (driver) | `POST /api/v1/offers/{id}/accept` (200 ASSIGNED / 202 CONFIRMING / 409), `POST /api/v1/offers/{id}/decline`, `GET /api/v1/offers/current` |
 | Service tokens | `POST /api/v1/auth/token` (OAuth2 client credentials, form-encoded) — for services only |
 
@@ -114,7 +121,8 @@ Errors are always `application/problem+json` with a stable `code` (e.g. `RIDE_AL
 |---|---|---|
 | **API gateway** | http://localhost:8080 | JWT from `/api/v1/auth/login` |
 | user-service / trip-service / location-service / dispatch-service | http://localhost:8081 / :8082 / :8084 / :8086 (direct; prefer the gateway) | JWT |
-| realtime-gateway (WebSocket) | ws://localhost:8083/ws/driver | driver JWT |
+| realtime-gateway (WebSocket) | ws://localhost:8083/ws/driver, ws://localhost:8083/ws/rider | driver / rider JWT |
+| **Operations map** | http://localhost:8080/ops/map.html | `ops@ride-dispatch.local` / `ops-local-password` (local profile only) |
 | PostgreSQL | `localhost:5432` — `users_db`, `trips_db`, `payments_db` | one role per service, e.g. `trip_service` / `trip_service` |
 | Redis | `localhost:6379` | — |
 | Kafka | `localhost:9092` | — |

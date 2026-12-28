@@ -17,7 +17,14 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  * @param riders         simulated riders (0 = drivers only)
  * @param riderMode      BURST: every rider requests once at the same moment; STEADY: requests repeat with random gaps
  * @param meanRequestGap STEADY: mean gap between one rider's rides (exponential)
- * @param rideHold       STEADY: an assigned ride is held this long, then cancelled (frees the driver until Phase 4)
+ * @param tripSpeedMps   driving speed to the pickup and the drop-off
+ * @param minTripMeters  riders pick a drop-off at least this far (straight line) from the pickup
+ * @param maxTripMeters  ...and at most this far, so trips finish within a run
+ * @param riderCancelProbability chance a rider cancels an assigned ride before pickup (at a random moment in the
+ *                       first 3 minutes, so both free and fee cancellations happen)
+ * @param driverCancelProbability chance a driver hands an assigned ride back before arriving (re-dispatch)
+ * @param wrongCodeProbability chance a driver first types a wrong start code
+ * @param drainTimeout   at the end, riders stop requesting and in-flight rides get this long to finish
  * @param riderWarmup    riders start this long after the drivers, so drivers are online and pinging
  * @param acceptProbability chance a driver accepts an offer (otherwise declines)
  * @param maxAcceptDelay drivers answer offers after a random delay up to this
@@ -38,7 +45,13 @@ record SimulatorProperties(
         @DefaultValue("0") int riders,
         @DefaultValue("BURST") RiderMode riderMode,
         @DefaultValue("60s") Duration meanRequestGap,
-        @DefaultValue("20s") Duration rideHold,
+        @DefaultValue("12") double tripSpeedMps,
+        @DefaultValue("1000") double minTripMeters,
+        @DefaultValue("4000") double maxTripMeters,
+        @DefaultValue("0.05") double riderCancelProbability,
+        @DefaultValue("0.03") double driverCancelProbability,
+        @DefaultValue("0.05") double wrongCodeProbability,
+        @DefaultValue("3m") Duration drainTimeout,
         @DefaultValue("15s") Duration riderWarmup,
         @DefaultValue("0.9") double acceptProbability,
         @DefaultValue("3s") Duration maxAcceptDelay,
@@ -46,6 +59,15 @@ record SimulatorProperties(
         @DefaultValue Area area) {
 
     enum RiderMode { BURST, STEADY }
+
+    SimulatorProperties {
+        if (minTripMeters < 0 || minTripMeters > maxTripMeters) {
+            throw new IllegalArgumentException("need 0 <= min-trip-meters <= max-trip-meters");
+        }
+        if (tripSpeedMps <= 0 || tripSpeedMps > 60) {
+            throw new IllegalArgumentException("trip-speed-mps must be within (0, 60]");
+        }
+    }
 
     /** Defaults: central Bengaluru, inside the configured service area. */
     record Area(

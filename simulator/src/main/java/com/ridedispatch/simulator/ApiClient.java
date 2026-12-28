@@ -9,6 +9,7 @@ import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
+import org.jspecify.annotations.Nullable;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -16,6 +17,10 @@ import tools.jackson.databind.json.JsonMapper;
 final class ApiClient {
 
     record Tokens(String accessToken, String refreshToken, Instant accessExpiresAt) {
+    }
+
+    /** The parts of a ride the simulator uses. {@code startCode} is only ever present for the rider. */
+    record Ride(String status, GeoPoint pickup, GeoPoint dropoff, @Nullable String startCode) {
     }
 
     static final class ApiException extends RuntimeException {
@@ -90,19 +95,53 @@ final class ApiClient {
         return json.readTree(r.body()).path("id").asString();
     }
 
-    String rideStatus(Tokens tokens, String rideId) {
+    /** @return the ride, or {@code null} if it is not (or not yet) visible to the caller (404) */
+    @Nullable Ride ride(Tokens tokens, String rideId) {
         HttpResponse<String> r = send("GET", "/api/v1/rides/" + rideId, tokens.accessToken(), null);
+        if (r.statusCode() == 404) {
+            return null;
+        }
         if (r.statusCode() != 200) {
             throw new ApiException("get ride", r.statusCode(), r.body());
         }
-        return json.readTree(r.body()).path("status").asString();
+        JsonNode body = json.readTree(r.body());
+        String code = body.path("startCode").asString("");
+        return new Ride(body.path("status").asString(), point(body.path("pickup")), point(body.path("dropoff")),
+                code.isEmpty() ? null : code);
     }
 
-    void cancelRide(Tokens tokens, String rideId) {
-        HttpResponse<String> r = send("POST", "/api/v1/rides/" + rideId + "/cancel", tokens.accessToken(), Map.of("reason", "simulated end"));
-        if (r.statusCode() != 200 && r.statusCode() != 409) {
-            throw new ApiException("cancel ride", r.statusCode(), r.body());
+    /** @return HTTP status: 200 cancelled, 409 already ended */
+    int cancelRide(Tokens tokens, String rideId, String reason) {
+        return transientChecked("cancel ride",
+                send("POST", "/api/v1/rides/" + rideId + "/cancel", tokens.accessToken(), Map.of("reason", reason)));
+    }
+
+    /** @return HTTP status: 200 arrived, 409 the ride is no longer waiting for this driver */
+    int markArrived(Tokens tokens, String rideId) {
+        return transientChecked("arrived", send("POST", "/api/v1/rides/" + rideId + "/arrived", tokens.accessToken(), null));
+    }
+
+    /** @return HTTP status: 200 started, 422 wrong code, 409 locked or no longer startable */
+    int startRide(Tokens tokens, String rideId, String code) {
+        return transientChecked("start", send("POST", "/api/v1/rides/" + rideId + "/start", tokens.accessToken(), Map.of("code", code)));
+    }
+
+    /** @return HTTP status: 200 completed, 409 not in progress */
+    int completeRide(Tokens tokens, String rideId, GeoPoint end) {
+        return transientChecked("complete", send("POST", "/api/v1/rides/" + rideId + "/complete", tokens.accessToken(),
+                Map.of("end", Map.of("lat", end.lat(), "lng", end.lng()))));
+    }
+
+    /** Transient statuses become exceptions (so {@link Retry} retries them); every other status is returned. */
+    private static int transientChecked(String operation, HttpResponse<String> r) {
+        if (Retry.isTransient(r.statusCode())) {
+            throw new ApiException(operation, r.statusCode(), r.body());
         }
+        return r.statusCode();
+    }
+
+    private static GeoPoint point(JsonNode node) {
+        return GeoPoint.of(node.path("lat").asDouble(), node.path("lng").asDouble());
     }
 
     Tokens refresh(Tokens tokens) {

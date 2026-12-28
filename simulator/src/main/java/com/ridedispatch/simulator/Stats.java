@@ -18,6 +18,16 @@ final class Stats {
     final AtomicLong ridesAssigned = new AtomicLong();
     final AtomicLong ridesNoDriver = new AtomicLong();
     final AtomicLong ridesCancelled = new AtomicLong();
+    final AtomicLong ridesCompleted = new AtomicLong();
+    final AtomicInteger ridesInFlight = new AtomicInteger();
+    final AtomicLong riderCancels = new AtomicLong();
+    final AtomicInteger tripsInProgress = new AtomicInteger();
+    final AtomicLong tripsCompleted = new AtomicLong();
+    final AtomicLong tripsAbandoned = new AtomicLong();
+    final AtomicLong driverCancels = new AtomicLong();
+    final AtomicLong noShows = new AtomicLong();
+    final AtomicLong wrongCodes = new AtomicLong();
+    final AtomicLong offlineRefusedOnTrip = new AtomicLong();
     final java.util.Queue<Long> assignMillis = new java.util.concurrent.ConcurrentLinkedQueue<>();
 
     String line() {
@@ -26,7 +36,10 @@ final class Stats {
                 + " | offers=" + offersReceived.get() + " accepted=" + offersAccepted.get() + " declined=" + offersDeclined.get()
                 + " tooLate=" + acceptsTooLate.get()
                 + " | rides=" + ridesRequested.get() + " assigned=" + ridesAssigned.get() + " noDriver=" + ridesNoDriver.get()
-                + " cancelled=" + ridesCancelled.get();
+                + " cancelled=" + ridesCancelled.get() + " completed=" + ridesCompleted.get() + " inFlight=" + ridesInFlight.get()
+                + " | trips active=" + tripsInProgress.get() + " completed=" + tripsCompleted.get() + " abandoned=" + tripsAbandoned.get()
+                + " driverCancels=" + driverCancels.get() + " noShows=" + noShows.get() + " riderCancels=" + riderCancels.get()
+                + " wrongCodes=" + wrongCodes.get();
     }
 
     /** Request → DRIVER_ASSIGNED as seen by riders (includes polling granularity). */

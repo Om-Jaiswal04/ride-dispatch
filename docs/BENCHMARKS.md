@@ -107,3 +107,58 @@ What the runs taught:
 `ConcurrencyShowcaseTest`: 1,000 trips and 300 drivers in one 1.1 km square, all at once, drivers accept after
 0–300 ms and decline 10%. Result every run: 300 assignments to 300 distinct drivers, 0 double offers, 700
 NO_DRIVER_FOUND, live state identical to the (fake) source of truth; settles in ~25 s (the configured deadline).
+
+## Phase 4 — full trip lifecycle, 300 drivers × 300 steady riders (2026-12-28)
+
+Same full system (6 services + Compose infrastructure). Simulator v3: every accepted ride is driven end to end —
+steer to the pickup at 12 m/s, `arrived`, `start` with the code the simulated rider shares, steer to the drop-off,
+`complete` — and dispatch returns the driver to service on `TripCompleted`. Unhappy paths on purpose: 3% of drivers
+hand the ride back before arrival, 5% type a wrong code first, 5% of riders cancel at a random moment in the first
+3 minutes. Area 6.7 × 6.5 km; trips 1–4 km; riders STEADY (mean gap 60 s); 6 minutes, then up to 4 minutes of drain.
+trip-service started on the Phase 3 database first: its V3 migration backfilled start codes for 250 in-flight trips
+(the new constraints held), then the data was reset for the run.
+
+```bash
+java -Xmx1g -jar simulator/build/libs/simulator-0.1.0-SNAPSHOT.jar --rd.simulator.drivers=300 \
+  --rd.simulator.riders=300 --rd.simulator.rider-mode=STEADY --rd.simulator.duration=6m --rd.simulator.drain-timeout=4m \
+  --rd.simulator.area.min-lat=12.93 --rd.simulator.area.max-lat=12.99 \
+  --rd.simulator.area.min-lng=77.57 --rd.simulator.area.max-lng=77.63
+```
+
+| Result | |
+|---|---|
+| Rides requested / client errors / reconnects | 354 / **0** / 0 |
+| **Completed end to end** (assigned → arrived → started → completed) | **300** |
+| Driver hand-backs → re-dispatched and re-assigned | 14 (14 `DRIVER_ASSIGNED → SEARCHING` transitions) |
+| Wrong start codes rejected (422, persisted) | 17 (= 17 trips with `start_code_failures > 0`) |
+| Rider cancellations | 8, all within the 2-minute free window (15–117 s after assignment) → no fee, as specified ¹ |
+| No-show (driver cancels after waiting 90 s for a code) | 1 (the external WebSocket rider below, who never shares the code) |
+| Still riding when the drain ended | 45 (consistent: each driver ON_TRIP for exactly that trip) |
+| Rider-observed time to assign p50 / p95 / p99 | 2.6 / 6.7 / 10.6 s (demand ≈ supply; includes polling granularity) |
+| Pickup time (assigned → arrived) p50 / p95 | 93 / 257 s at 12 m/s |
+| Final fares | ₹60 (minimum) – ₹234, mean ₹103 |
+| **Consistency check** (after the run and after the latency run) | ✅ ✅ |
+
+1. Riders can only cancel before arrival and pickups took ~1.5 min, so late (fee) cancels were rare in this mix;
+   the fee path is covered by `TripLifecycleIntegrationTest` (clock moved past the window).
+
+### Live updates to a rider (`/ws/rider`)
+
+An external rider (Node 24 WebSocket client, outside the simulator) requested a ride during the run and recorded
+every push: `SEARCHING` → `DRIVER_ASSIGNED` after 0.6 s → 25 `DRIVER_LOCATION`s as the car approached (the last one
+exactly on the pickup) → `DRIVER_ARRIVED` at 11.2 s → `CANCELLED by DRIVER` at 101.3 s (the 90-s no-show wait).
+No push contained the start code; PINGs kept the socket open past the 60-s idle timeout.
+
+Latency, server timestamp → rider socket (5 riders, 100 drivers, same machine and clock):
+
+| Push | Samples | p50 | p95 | p99 / max |
+|---|---|---|---|---|
+| `DRIVER_LOCATION` (ping received by realtime-gateway → rider socket: Kafka → location-service → Redis Lua → Kafka → realtime-gateway) | 197 | **13 ms** | 15 ms | 17 / 17 ms |
+| `TRIP_UPDATE` (event committed → rider socket: outbox relay → Kafka → realtime-gateway) | 20 | 59 ms | 110 ms | — / 110 ms |
+
+### Operations map
+
+Two `GET /api/v1/ops/drivers?city=blr` snapshots 3 s apart through the gateway (operator token): 300 drivers each,
+233 had moved (pings every 4 s). Without a token: 401; the page itself (`/ops/map.html`) is public and holds no data.
+The page's script was checked with `node --check` and a stubbed smoke test (sign in → render → 401 → refresh → retry
+→ stale markers removed); no browser was available in this environment.

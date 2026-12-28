@@ -16,7 +16,7 @@ flowchart LR
 
     rider -- "quotes, ride requests, live tracking<br/>(HTTPS + WebSocket)" --> rd
     driver -- "location pings, offers, trip actions<br/>(WebSocket + HTTPS)" --> rd
-    ops -- "metrics, traces, logs" --> rd
+    ops -- "live operations map, metrics, traces, logs" --> rd
     rd -- "authorize / capture / void" --> psp
     rd -- "road ETAs" --> osrm
 ```
@@ -90,7 +90,8 @@ flowchart TB
 | Load shedding (services) + bulkheads (gateway) | 2 | ✅ Done (ADR-0015) |
 | driver-state module, transactional outbox, service identity | 3 | ✅ Done |
 | dispatch-service (matching, offers, assignment) + offer push | 3 | ✅ Done (1,000 × 300 showcase; full-system runs consistent) |
-| Trip lifecycle (arrive/start/complete), rider push | 4 | ⏳ Next |
+| Trip lifecycle (arrive / start code / complete, fees, driver hand-back → re-dispatch) | 4 | ✅ Done |
+| Rider push (`/ws/rider`: `TRIP_UPDATE` from trip events, `DRIVER_LOCATION` from ping forwarding), OPERATOR role + live map | 4 | ✅ Done (ADR-0018) |
 | pricing-service | 5 | — |
 | payment-service | 6 | — |
 
@@ -166,6 +167,36 @@ sequenceDiagram
     D->>X: confirm-on-trip.lua (ON_TRIP)
     D-->>Dr: 200 ASSIGNED
     Note over D,X: decline / expiry → next nearest driver; empty rings → retry; deadline → no-driver-found
+```
+
+### Trip lifecycle and live tracking (Phase 4)
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant Ri as Rider app
+    participant Dr as Driver app
+    participant T as trip-service
+    participant K as Kafka
+    participant D as dispatch-service
+    participant L as location-service
+    participant X as Redis (driver-state)
+    participant R as realtime-gateway
+    Note over D,X: on assignment: confirm-on-trip.lua stores tripId + riderId on the driver
+    Ri->>T: GET /api/v1/rides/{id} → startCode (rider only, never in events)
+    loop every ping while ON_TRIP
+        Dr-)R: LOC
+        R-)K: driver.location.v1
+        K-)L: batch
+        L->>X: update-location.lua → APPLIED:<tripId>:<riderId>
+        L-)K: notifications.v1 DRIVER_LOCATION (key = rider)
+        K-)R: → rider's socket
+    end
+    Dr->>T: POST /rides/{id}/arrived, then /start {code} (5 wrong codes → locked)
+    Dr->>T: POST /rides/{id}/complete {end} → final fare from pickup → end
+    T-)K: outbox → trip.events.v1 (TripDriverArrived, TripStarted, TripCompleted)
+    K-)R: TRIP_UPDATE (allow-listed fields) → rider + driver sockets
+    K-)D: TripCompleted → release-driver.lua (ON_TRIP → AVAILABLE, only for THIS trip)
 ```
 
 ## Cross-cutting conventions (already enforced)

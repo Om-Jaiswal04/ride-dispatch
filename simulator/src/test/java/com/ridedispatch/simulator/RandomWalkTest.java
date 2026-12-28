@@ -25,6 +25,54 @@ class RandomWalkTest {
     }
 
     @Test
+    void steeringDrivesStraightToTheTargetAndStopsOnIt() {
+        RandomWalk walk = new RandomWalk(3, AREA);
+        GeoPoint start = walk.position();
+        GeoPoint target = GeoPoint.of(12.99, 77.61);
+        walk.steerTowards(target, 12);
+        double remaining = start.distanceMetersTo(target);
+        int steps = 0;
+        while (!walk.position().equals(target)) {
+            GeoPoint before = walk.position();
+            walk.step(4);
+            double now = walk.position().distanceMetersTo(target);
+            assertThat(before.distanceMetersTo(walk.position())).as("12 m/s x 4 s").isLessThanOrEqualTo(48.5);
+            assertThat(now).as("always closer").isLessThan(remaining);
+            remaining = now;
+            assertThat(++steps).as("arrives (no orbiting)").isLessThan(2_000);
+        }
+        assertThat(steps).isCloseTo((int) Math.ceil(start.distanceMetersTo(target) / 48), org.assertj.core.data.Offset.offset(2));
+        walk.step(4);
+        assertThat(walk.position()).as("parked on the target").isEqualTo(target);
+
+        walk.steerTowards(null, 0);
+        walk.step(4);
+        assertThat(walk.position()).as("wanders again").isNotEqualTo(target);
+        assertThat(walk.position().lat()).isBetween(AREA.minLat(), AREA.maxLat());
+    }
+
+    @Test
+    void headingPointsAtTheTarget() {
+        RandomWalk walk = new RandomWalk(5, AREA);
+        GeoPoint here = walk.position();
+        walk.steerTowards(GeoPoint.of(here.lat() + 0.01, here.lng()), 10);   // due north
+        walk.step(1);
+        assertThat(walk.heading()).isCloseTo(0, org.assertj.core.data.Offset.offset(0.5));
+        here = walk.position();
+        walk.steerTowards(GeoPoint.of(here.lat(), here.lng() + 0.01), 10);   // due east
+        walk.step(1);
+        assertThat(walk.heading()).isCloseTo(90, org.assertj.core.data.Offset.offset(0.5));
+    }
+
+    @Test
+    void aWrongStartCodeIsAlwaysWrongAndWellFormed() {
+        for (int code = 0; code < 10_000; code++) {
+            String c = String.format("%04d", code);
+            assertThat(SimulatedDriver.wrongCode(c)).matches("[0-9]{4}").isNotEqualTo(c);
+        }
+    }
+
+    @Test
     void wireHeadingNeverReaches360() {
         assertThat(RandomWalk.wireHeading(359.97)).isEqualTo(0.0);
         assertThat(RandomWalk.wireHeading(359.94)).isEqualTo(359.9);
