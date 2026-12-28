@@ -1,4 +1,4 @@
-package com.ridedispatch.common.security;
+package com.ridedispatch.common.jwt;
 
 /** Claim names shared by the token issuer (user-service) and every resource server. */
 public final class RdClaims {

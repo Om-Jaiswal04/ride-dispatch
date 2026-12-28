@@ -7,10 +7,11 @@ scrape_configs:
     static_configs:
       - targets: ["localhost:9090"]
 
-  # Spring Boot services running on the host expose /actuator/prometheus. Each service is added here as it is
-  # introduced (Phase 1+), e.g.:
-  #
-  # - job_name: trip-service
-  #   metrics_path: /actuator/prometheus
-  #   static_configs:
-  #     - targets: ["host.docker.internal:8082"]
+  # Spring Boot services running on the host (IDE / bootRun) expose /actuator/prometheus.
+  - job_name: ride-dispatch-services
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets:
+          - host.docker.internal:8080   # api-gateway
+          - host.docker.internal:8081   # user-service
+          - host.docker.internal:8082   # trip-service

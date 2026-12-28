@@ -17,7 +17,7 @@ dependencies {
     runtimeOnly(libs.micrometer.registry.prometheus)
 
     testImplementation(project(":platform:common-test"))
-    testImplementation(testFixtures(project(":platform:common-security")))
+    testImplementation(testFixtures(project(":platform:common-jwt")))
     testImplementation(libs.archunit.junit5)
     testImplementation(libs.jqwik)
 }

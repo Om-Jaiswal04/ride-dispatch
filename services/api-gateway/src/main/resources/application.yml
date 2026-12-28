@@ -1,0 +1,54 @@
+spring:
+  application:
+    name: api-gateway
+  cloud:
+    gateway:
+      server:
+        webflux:
+          httpclient:
+            connect-timeout: 2000      # ms
+            response-timeout: 10s
+          # X-Forwarded-* headers are only added for requests arriving from a trusted proxy (CVE-2025-41235 hardening).
+          # Locally the client is loopback; in Kubernetes set RD_TRUSTED_PROXIES to the ingress network.
+          trusted-proxies: '${RD_TRUSTED_PROXIES:127\.0\.0\.1|0:0:0:0:0:0:0:1}'
+          routes:
+            - id: user-service
+              uri: ${rd.services.user-service-url}
+              predicates:
+                - Path=/api/v1/auth/**,/api/v1/users/**,/.well-known/jwks.json
+            - id: trip-service
+              uri: ${rd.services.trip-service-url}
+              predicates:
+                - Path=/api/v1/rides/**,/api/v1/riders/**
+
+server:
+  port: ${PORT:8080}
+  shutdown: graceful
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  metrics:
+    tags:
+      application: ${spring.application.name}
+
+rd:
+  # Downstream base URLs (env: RD_SERVICES_USERSERVICEURL, RD_SERVICES_TRIPSERVICEURL).
+  services:
+    user-service-url: http://localhost:8081
+    trip-service-url: http://localhost:8082
+  security:
+    jwt:
+      jwk-set-uri: ${rd.services.user-service-url}/.well-known/jwks.json
+      public-paths:
+        - /api/v1/auth/**
+        - /.well-known/jwks.json
+        - /actuator/health/**
+        - /actuator/info
+        - /actuator/prometheus

@@ -2,8 +2,8 @@ package com.ridedispatch.common.security;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.ridedispatch.common.security.test.JwksTestServer;
-import com.ridedispatch.common.security.test.TestJwtIssuer;
+import com.ridedispatch.common.jwt.test.JwksTestServer;
+import com.ridedispatch.common.jwt.test.TestJwtIssuer;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;

@@ -6,8 +6,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.ridedispatch.common.domain.GeoPoint;
 import com.ridedispatch.common.domain.Money;
-import com.ridedispatch.common.security.test.JwksTestServer;
-import com.ridedispatch.common.security.test.TestJwtIssuer;
+import com.ridedispatch.common.jwt.test.JwksTestServer;
+import com.ridedispatch.common.jwt.test.TestJwtIssuer;
 import com.ridedispatch.common.test.HttpTestClient;
 import com.ridedispatch.common.test.HttpTestClient.Response;
 import com.ridedispatch.common.test.MutableClock;

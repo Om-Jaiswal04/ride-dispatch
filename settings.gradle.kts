@@ -20,8 +20,10 @@ include(
     "platform:common-domain",
     "platform:common-events",
     "platform:common-web",
+    "platform:common-jwt",
     "platform:common-security",
     "platform:common-test",
+    "services:api-gateway",
     "services:user-service",
     "services:trip-service",
 )

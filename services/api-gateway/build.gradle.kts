@@ -1,0 +1,19 @@
+plugins {
+    id("rd.spring-boot-service")
+}
+
+description = "Edge: routes /api/** to services, validates JWTs, maps edge failures to Problem Details."
+
+dependencies {
+    implementation(platform(libs.spring.cloud.bom))
+    implementation(project(":platform:common-jwt"))
+
+    implementation(libs.spring.cloud.starter.gateway.server.webflux)
+    implementation(libs.spring.boot.starter.security.oauth2.resource.server)
+    implementation(libs.spring.boot.starter.actuator)
+    runtimeOnly(libs.micrometer.registry.prometheus)
+
+    testImplementation(platform(libs.spring.cloud.bom))
+    testImplementation(testFixtures(project(":platform:common-jwt")))
+    testImplementation(project(":platform:common-test"))
+}

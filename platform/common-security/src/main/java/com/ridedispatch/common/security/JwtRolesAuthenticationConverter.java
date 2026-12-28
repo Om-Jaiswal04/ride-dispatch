@@ -1,5 +1,7 @@
 package com.ridedispatch.common.security;
 
+import com.ridedispatch.common.jwt.RdClaims;
+
 import com.ridedispatch.common.domain.Role;
 
 import java.util.ArrayList;

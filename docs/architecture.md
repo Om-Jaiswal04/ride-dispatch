@@ -80,16 +80,38 @@ flowchart TB
 | Building block | Phase | Status |
 |---|---|---|
 | Build system, conventions, CI | 0 | ✅ Done |
-| `common-domain` (GeoPoint, Money, UUIDv7, VehicleType) | 0 | ✅ Done |
-| `common-events` (envelope, topics, headers) | 0 | ✅ Done |
-| `common-web` (RFC 9457 Problem Details, error codes) | 0 | ✅ Done |
-| `common-test` (Testcontainers + service connections) | 0 | ✅ Done |
-| Local infra (Postgres, Redis, Kafka, Kafka UI, Prometheus, Grafana) | 0 | ✅ Done |
-| user-service, api-gateway, trip-service | 1 | ⏳ Next |
-| realtime-gateway, location-service, simulator | 2 | — |
+| `common-domain`, `common-events`, `common-web`, `common-test` | 0 | ✅ Done |
+| Local infra (Postgres, Redis, Kafka, Kafka UI, Prometheus, Grafana) | 0 | ✅ Done (verified end to end) |
+| `common-jwt`, `common-security` (JWT validation in every service) | 1 | ✅ Done |
+| user-service (accounts, RS256 tokens, rotating refresh tokens, JWKS) | 1 | ✅ Done |
+| trip-service (state machine, idempotent requests, history) | 1 | ✅ Done |
+| api-gateway (routing, edge JWT check, edge Problem Details) | 1 | ✅ Done |
+| realtime-gateway, location-service, simulator | 2 | ⏳ Next |
 | dispatch-service | 3 | — |
 | pricing-service | 5 | — |
 | payment-service | 6 | — |
+
+### Request path today (Phase 1)
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant C as Rider app
+    participant G as api-gateway :8080
+    participant U as user-service :8081
+    participant T as trip-service :8082
+    participant P as PostgreSQL
+    C->>G: POST /api/v1/auth/login
+    G->>U: forward (public route)
+    U->>P: verify password (bcrypt), store refresh-token hash
+    U-->>C: access token (RS256, 15 min) + refresh token
+    C->>G: POST /api/v1/rides (Bearer, Idempotency-Key)
+    G->>G: validate JWT (keys from U's JWKS, cached)
+    G->>T: forward with Authorization header
+    T->>T: validate JWT again, require ROLE_RIDER
+    T->>P: one TX: insert trip (unique "one active ride") + transition + idempotency key
+    T-->>C: 202 Accepted, Location: /api/v1/rides/{id}
+```
 
 ## Cross-cutting conventions (already enforced)
 

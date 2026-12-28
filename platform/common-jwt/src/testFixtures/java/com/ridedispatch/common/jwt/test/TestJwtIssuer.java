@@ -1,4 +1,4 @@
-package com.ridedispatch.common.security.test;
+package com.ridedispatch.common.jwt.test;
 
 import com.nimbusds.jose.jwk.JWKSet;
 import com.nimbusds.jose.jwk.RSAKey;

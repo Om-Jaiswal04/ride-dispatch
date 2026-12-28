@@ -781,6 +781,49 @@ written.** Observability starts in Phase 0, not Phase 7.
 
 > **MVP cut** if time-constrained: Phases 0–4 + basic metrics = already a strong project. Phases 5–9 add depth.
 
+### 16.1 Progress
+
+| Phase | Status | Verified by |
+|---|---|---|
+| 0 | ✅ Complete | Build + 80 tests incl. Testcontainers; Compose stack checked end to end (health, topics/retention, DB role isolation, localhost-only ports, Grafana→Prometheus) |
+| 1 | ✅ Complete | 220+ tests (unit, property-based, ArchUnit, Testcontainers integration, gateway with stub backends); `scripts/smoke-phase1.sh` — 17 end-to-end checks through the gateway against real services and infrastructure |
+
+### 16.2 Implementation log
+
+Where the implementation deliberately differs from the plan above, and why. (The plan is kept as written; this log
+is the delta.)
+
+**Phase 1**
+- **Persistence:** plain SQL via `JdbcClient` instead of Spring Data JPA → [ADR-0013](adr/0013-plain-sql-with-jdbcclient.md).
+- **Idempotency:** enforced in the trip's own transaction (key + trip commit atomically) instead of a generic
+  response-caching filter; keys scoped per rider → [ADR-0014](adr/0014-idempotent-ride-requests.md).
+- **Trips schema (§5.1):** added `currency` (money needs a currency) and `arrived_at`; `trip_transitions.reason`
+  instead of a `metadata` JSONB. Deferred to their phases as new migrations: `quote_id` (5), `pickup_h3` (5),
+  `start_otp_hash` (4). The outbox and inbox tables arrive with Phase 3.
+- **History pagination:** keyset on the UUIDv7 `id` alone (time-ordered, compared bytewise by PostgreSQL) instead of
+  `(created_at, id)`; cursors are opaque and versioned.
+- **Rider cancel** shipped in Phase 1 (planned for 4): without it an active ride would block a rider forever.
+- **Interim pricing:** a fare card per city and vehicle type in trip-service until pricing-service (Phase 5).
+- **Gateway rate limiting** moved to Phase 7 (hardening): it is not needed for Phase 1 correctness and wants Redis plus
+  per-user keys resolved from the JWT.
+- **New platform modules:** `common-jwt` (validation rules + test fixtures with no web-stack dependency, shared by the
+  servlet services and the reactive gateway) and `common-security` (servlet resource server auto-configuration).
+- **Token issuer** is URL-shaped (`https://user-service.ride-dispatch.internal`): Spring's `Jwt#getIssuer()` converts
+  `iss` to a URL and throws for plain strings.
+
+**Gotchas found by tests (worth knowing)**
+- JDK `Instant.now()` has nanosecond resolution, PostgreSQL `timestamptz` microseconds, and pgjdbc rounds half-up: a
+  stored expiry could land 0.5 µs after the computed one, making a boundary test fail intermittently. Fix: application
+  clocks tick in whole microseconds (`Clocks.microsecondUtc()`).
+- `JdbcClient#paramSource(...)` replaces, rather than merges with, values passed via `param(...)`.
+- Spring Boot `@ServiceConnection` on a `@Bean` `GenericContainer` cannot infer the service from the image name; Redis
+  needs `name = "redis"`.
+- Spring Security 7 advertises RFC 9728 protected-resource metadata in `WWW-Authenticate`; its default claims
+  mTLS-bound token support, which we corrected to `false`.
+- Spring Cloud Gateway only adds `X-Forwarded-*` headers for requests from `trusted-proxies` (CVE-2025-41235 hardening).
+- Kafka KRaft `CLUSTER_ID` must be a base64url-encoded 16-byte UUID (22 chars), or storage formatting fails on boot.
+- A long-lived Gradle daemon keeps the Unix groups it started with: after joining the `docker` group, run `./gradlew --stop`.
+
 ---
 
 ## 17. Architecture Decision Records

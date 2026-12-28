@@ -1,4 +1,4 @@
-package com.ridedispatch.common.security;
+package com.ridedispatch.common.jwt;
 
 import java.util.List;
 import java.util.UUID;

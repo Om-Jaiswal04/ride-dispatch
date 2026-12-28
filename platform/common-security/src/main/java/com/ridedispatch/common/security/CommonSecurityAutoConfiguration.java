@@ -1,5 +1,7 @@
 package com.ridedispatch.common.security;
 
+import com.ridedispatch.common.jwt.RdJwtValidators;
+
 import java.util.List;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;

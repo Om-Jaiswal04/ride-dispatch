@@ -15,8 +15,13 @@ Gradle 9.9 · Testcontainers 2 · Docker Compose → Kubernetes
 
 ## Status
 
-**Phase 0 — Foundations: complete.** Build system, shared platform libraries, local infrastructure and CI.
-Next: Phase 1 (user-service, api-gateway, trip-service). See the [roadmap](docs/PLAN.md#16-phased-roadmap).
+| Phase | Scope | Status |
+|---|---|---|
+| 0 — Foundations | Build system, platform libraries, local infra, CI | ✅ Complete |
+| 1 — Walking skeleton | user-service, trip-service, api-gateway | ✅ Complete — verified end to end through the gateway |
+| 2 — Location pipeline | realtime-gateway, location-service, simulator | ⏳ Next |
+
+See the [roadmap](docs/PLAN.md#16-phased-roadmap) and [implementation notes](docs/PLAN.md#162-implementation-log).
 
 ## Prerequisites
 
@@ -47,8 +52,43 @@ docker compose -f infra/docker-compose.yml --profile obs up -d
 docker compose -f infra/docker-compose.yml down
 ```
 
+### Run the services
+
+Each in its own terminal (`bootRun` uses the `local` profile: ephemeral signing key, localhost infrastructure):
+
+```bash
+./gradlew :services:user-service:bootRun    # :8081
+./gradlew :services:trip-service:bootRun    # :8082
+./gradlew :services:api-gateway:bootRun     # :8080  <- clients talk to this one
+
+scripts/smoke-phase1.sh                     # end-to-end check through the gateway (17 checks)
+```
+
+### Try it
+
+```bash
+GW=http://localhost:8080
+curl -s -X POST $GW/api/v1/auth/signup -H 'Content-Type: application/json' \
+  -d '{"role":"RIDER","name":"Asha","email":"asha@example.com","phone":"+919812345678","password":"correct-horse-battery"}'
+TOKEN=$(curl -s -X POST $GW/api/v1/auth/login -H 'Content-Type: application/json' \
+  -d '{"email":"asha@example.com","password":"correct-horse-battery"}' | python3 -c 'import sys,json;print(json.load(sys.stdin)["access_token"])')
+curl -s -X POST $GW/api/v1/rides -H "Authorization: Bearer $TOKEN" -H 'Idempotency-Key: my-first-ride-001' \
+  -H 'Content-Type: application/json' \
+  -d '{"pickup":{"lat":12.9756,"lng":77.6066},"dropoff":{"lat":12.9352,"lng":77.6245},"vehicleType":"ECONOMY"}'
+```
+
+| API | Endpoints |
+|---|---|
+| Auth (public) | `POST /api/v1/auth/signup`, `/login`, `/refresh`, `/logout`; `GET /.well-known/jwks.json` |
+| Account | `GET /api/v1/users/me` |
+| Rides (rider) | `POST /api/v1/rides` (requires `Idempotency-Key`), `GET /api/v1/rides/{id}`, `POST /api/v1/rides/{id}/cancel`, `GET /api/v1/riders/me/rides?limit=&cursor=` |
+
+Errors are always `application/problem+json` with a stable `code` (e.g. `RIDE_ALREADY_ACTIVE`, `INVALID_CREDENTIALS`).
+
 | Local endpoint | URL / address | Credentials |
 |---|---|---|
+| **API gateway** | http://localhost:8080 | JWT from `/api/v1/auth/login` |
+| user-service / trip-service | http://localhost:8081 / :8082 (direct; prefer the gateway) | JWT |
 | PostgreSQL | `localhost:5432` — `users_db`, `trips_db`, `payments_db` | one role per service, e.g. `trip_service` / `trip_service` |
 | Redis | `localhost:6379` | — |
 | Kafka | `localhost:9092` | — |
@@ -64,10 +104,17 @@ All ports bind to `127.0.0.1` only. Credentials are for local development only.
 build-logic/            Gradle convention plugins (toolchain, strict compiler, tests, coverage)
 gradle/libs.versions.toml   Version catalog — the single place versions are declared
 platform/
-  common-domain/        Framework-free value objects: GeoPoint (haversine), Money, UUIDv7 Ids, VehicleType
+  common-domain/        Framework-free value objects: GeoPoint (haversine), Money, UUIDv7 Ids, Role, Clocks
   common-events/        Kafka EventEnvelope, topic names, header names
   common-web/           RFC 9457 Problem Details error handling (auto-configured), ErrorCode contract
-  common-test/          Testcontainers configs (Postgres, Redis, Kafka) with Spring Boot service connections
+  common-jwt/           JWT claim names + validation rules (web-stack independent); test token issuer + JWKS server
+  common-security/      Servlet JWT resource server (auto-configured): 401/403 Problem Details, AuthenticatedUser
+  common-test/          Testcontainers configs, MutableClock, HttpTestClient
+services/
+  api-gateway/          Spring Cloud Gateway (WebFlux): routing, edge JWT check, edge Problem Details
+  user-service/         Accounts, bcrypt, RS256 access tokens, rotating refresh tokens, JWKS
+  trip-service/         Trip state machine, idempotent ride requests, history (keyset pagination)
+scripts/                End-to-end smoke tests
 infra/
   docker-compose.yml    Local infrastructure
   postgres/init/        Database-per-service bootstrap (one role per service, cross-DB access revoked)

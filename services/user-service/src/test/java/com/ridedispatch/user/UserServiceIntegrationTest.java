@@ -3,7 +3,7 @@ package com.ridedispatch.user;
 import static com.ridedispatch.common.test.HttpTestClient.runConcurrently;
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.ridedispatch.common.security.RdJwtValidators;
+import com.ridedispatch.common.jwt.RdJwtValidators;
 import com.ridedispatch.common.test.HttpTestClient;
 import com.ridedispatch.common.test.HttpTestClient.Response;
 import com.ridedispatch.common.test.MutableClock;

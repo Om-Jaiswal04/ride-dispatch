@@ -1,4 +1,4 @@
-package com.ridedispatch.common.security.test;
+package com.ridedispatch.common.jwt.test;
 
 import com.nimbusds.jose.jwk.JWKSet;
 import com.sun.net.httpserver.HttpServer;
@@ -9,6 +9,7 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -40,6 +41,7 @@ public final class JwksTestServer implements AutoCloseable {
                 out.write(body);
             }
         });
+        server.setExecutor(Executors.newVirtualThreadPerTaskExecutor());   // concurrent requests, like a real server
         server.start();
     }
 
