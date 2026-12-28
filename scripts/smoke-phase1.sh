@@ -47,8 +47,8 @@ call GET /api/v1/users/me "$RIDER_TOKEN" ""
 check "GET /users/me returns the rider" is "$(field "['email']")" "$RIDER_EMAIL"
 
 DRIVER_EMAIL="driver-$RUN@example.com"
-call POST /api/v1/auth/signup "" "{\"role\":\"DRIVER\",\"name\":\"Smoke Driver\",\"email\":\"$DRIVER_EMAIL\",\"phone\":\"+9197$(printf '%08d' $((RANDOM * RANDOM % 100000000)))\",\"password\":\"correct-horse-battery\"}"
-check "driver signs up (201)" is "$STATUS" 201
+call POST /api/v1/auth/signup "" "{\"role\":\"DRIVER\",\"name\":\"Smoke Driver\",\"email\":\"$DRIVER_EMAIL\",\"phone\":\"+9197$(printf '%08d' $((RANDOM * RANDOM % 100000000)))\",\"password\":\"correct-horse-battery\",\"vehicle\":{\"type\":\"ECONOMY\",\"plate\":\"KA$(printf '%08d' $((RANDOM * RANDOM % 100000000)))\"}}"
+check "driver signs up with a vehicle (201)" is "$STATUS" 201
 call POST /api/v1/auth/login "" "{\"email\":\"$DRIVER_EMAIL\",\"password\":\"correct-horse-battery\"}"
 DRIVER_TOKEN=$(field "['access_token']")
 

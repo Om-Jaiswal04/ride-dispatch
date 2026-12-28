@@ -124,6 +124,42 @@ class UserServiceIntegrationTest {
     }
 
     @Test
+    void driversMustRegisterAVehicleAndRidersMustNot() {
+        Response noVehicle = http.post("/api/v1/auth/signup", Map.of("role", "DRIVER", "name", "D", "email", uniqueEmail(),
+                "phone", uniquePhone(), "password", "correct-horse-battery"), null);
+        assertThat(noVehicle.status()).isEqualTo(400);
+        assertThat(noVehicle.text("code")).isEqualTo("INVALID_VEHICLE");
+
+        Response riderWithCar = http.post("/api/v1/auth/signup", Map.of("role", "RIDER", "name", "R", "email", uniqueEmail(),
+                "phone", uniquePhone(), "password", "correct-horse-battery",
+                "vehicle", Map.of("type", "ECONOMY", "plate", uniquePlate())), null);
+        assertThat(riderWithCar.status()).isEqualTo(400);
+        assertThat(riderWithCar.text("code")).isEqualTo("INVALID_VEHICLE");
+
+        Response badPlate = http.post("/api/v1/auth/signup", Map.of("role", "DRIVER", "name", "D", "email", uniqueEmail(),
+                "phone", uniquePhone(), "password", "correct-horse-battery",
+                "vehicle", Map.of("type", "ECONOMY", "plate", "!!")), null);
+        assertThat(badPlate.text("code")).isEqualTo("INVALID_VEHICLE");
+    }
+
+    @Test
+    void aVehicleCanBelongToOnlyOneDriverAndPlatesAreNormalized() {
+        String plate = uniquePlate();
+        Response first = http.post("/api/v1/auth/signup", Map.of("role", "DRIVER", "name", "D1", "email", uniqueEmail(),
+                "phone", uniquePhone(), "password", "correct-horse-battery",
+                "vehicle", Map.of("type", "XL", "plate", plate.substring(0, 4).toLowerCase() + " " + plate.substring(4))), null);
+        assertThat(first.status()).isEqualTo(201);
+        assertThat(first.body().path("vehicle").path("plate").asString()).isEqualTo(plate);
+        assertThat(first.body().path("vehicle").path("type").asString()).isEqualTo("XL");
+
+        Response second = http.post("/api/v1/auth/signup", Map.of("role", "DRIVER", "name", "D2", "email", uniqueEmail(),
+                "phone", uniquePhone(), "password", "correct-horse-battery",
+                "vehicle", Map.of("type", "ECONOMY", "plate", plate)), null);
+        assertThat(second.status()).isEqualTo(409);
+        assertThat(second.text("code")).isEqualTo("PLATE_TAKEN");
+    }
+
+    @Test
     void unknownRoleIsRejectedAsMalformed() {
         Response r = http.post("/api/v1/auth/signup", Map.of("role", "ADMIN", "name", "Om", "email", uniqueEmail(),
                 "phone", uniquePhone(), "password", "correct-horse-battery"), null);
@@ -170,6 +206,7 @@ class UserServiceIntegrationTest {
 
         assertThat(jwt.getSubject()).isEqualTo(userId);
         assertThat(jwt.getClaimAsStringList("roles")).containsExactly("DRIVER");
+        assertThat(jwt.getClaimAsString("vehicle_type")).isEqualTo("PREMIUM");
         assertThat(jwt.getAudience()).containsExactly("ride-dispatch");
         assertThat(jwt.getIssuer().toString()).isEqualTo("https://user-service.ride-dispatch.internal");
         assertThat(Duration.between(jwt.getIssuedAt(), jwt.getExpiresAt())).isEqualTo(Duration.ofMinutes(15));
@@ -337,9 +374,18 @@ class UserServiceIntegrationTest {
         return login;
     }
 
+    /** Drivers automatically get a vehicle with a unique plate. */
     private Response signup(String role, String email, String phone, String password) {
-        return http.post("/api/v1/auth/signup",
-                Map.of("role", role, "name", "Test User", "email", email, "phone", phone, "password", password), null);
+        Map<String, Object> body = new java.util.HashMap<>(
+                Map.of("role", role, "name", "Test User", "email", email, "phone", phone, "password", password));
+        if (role.equals("DRIVER")) {
+            body.put("vehicle", Map.of("type", "PREMIUM", "plate", uniquePlate()));
+        }
+        return http.post("/api/v1/auth/signup", body, null);
+    }
+
+    private static String uniquePlate() {
+        return "KA" + UUID.randomUUID().toString().replace("-", "").substring(0, 8).toUpperCase();
     }
 
     private Response login(String email, String password) {

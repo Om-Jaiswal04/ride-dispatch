@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 
 import com.ridedispatch.common.domain.Role;
+import com.ridedispatch.common.domain.VehicleType;
 import java.time.Instant;
 import java.util.UUID;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -45,7 +46,7 @@ class DomainValueObjectsTest {
     @Test
     void userToStringNeverContainsThePasswordHash() {
         User user = new User(UUID.randomUUID(), Role.RIDER, " Om ", new Email("om@example.com"),
-                new PhoneNumber("+919812345678"), "{bcrypt}$2a$10$secret", T0);
+                new PhoneNumber("+919812345678"), "{bcrypt}$2a$10$secret", T0, null);
         assertThat(user.toString()).doesNotContain("secret").doesNotContain("bcrypt");
         assertThat(user.name()).isEqualTo("Om");
     }
@@ -53,7 +54,25 @@ class DomainValueObjectsTest {
     @Test
     void userNameMustNotBeBlank() {
         assertThatIllegalArgumentException().isThrownBy(() -> new User(UUID.randomUUID(), Role.RIDER, "  ",
-                new Email("om@example.com"), new PhoneNumber("+919812345678"), "h", T0));
+                new Email("om@example.com"), new PhoneNumber("+919812345678"), "h", T0, null));
+    }
+
+    @Test
+    void driversHaveExactlyOneVehicleAndRidersNone() {
+        Vehicle car = new Vehicle(VehicleType.ECONOMY, "KA01AB1234");
+        assertThatIllegalArgumentException().isThrownBy(() -> new User(UUID.randomUUID(), Role.DRIVER, "D",
+                new Email("d@example.com"), new PhoneNumber("+919812345678"), "h", T0, null));
+        assertThatIllegalArgumentException().isThrownBy(() -> new User(UUID.randomUUID(), Role.RIDER, "R",
+                new Email("r@example.com"), new PhoneNumber("+919812345678"), "h", T0, car));
+        assertThat(new User(UUID.randomUUID(), Role.DRIVER, "D", new Email("d@example.com"),
+                new PhoneNumber("+919812345678"), "h", T0, car).vehicle()).isEqualTo(car);
+    }
+
+    @Test
+    void platesAreNormalizedAndValidated() {
+        assertThat(new Vehicle(VehicleType.XL, "ka 01-ab 1234").plate()).isEqualTo("KA01AB1234");
+        assertThatIllegalArgumentException().isThrownBy(() -> new Vehicle(VehicleType.XL, "AB1"));
+        assertThatIllegalArgumentException().isThrownBy(() -> new Vehicle(VehicleType.XL, "KA01#1234"));
     }
 
     @Test

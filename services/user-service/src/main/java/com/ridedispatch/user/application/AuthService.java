@@ -7,6 +7,7 @@ import com.ridedispatch.user.domain.Email;
 import com.ridedispatch.user.domain.PhoneNumber;
 import com.ridedispatch.user.domain.RefreshToken;
 import com.ridedispatch.user.domain.User;
+import com.ridedispatch.user.domain.Vehicle;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -28,7 +29,8 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class AuthService {
 
-    public record SignupCommand(Role role, String name, String email, String phone, String password) {
+    /** @param vehicle required for drivers, forbidden for riders */
+    public record SignupCommand(Role role, String name, String email, String phone, String password, @Nullable Vehicle vehicle) {
 
         @Override
         public String toString() {
@@ -67,6 +69,11 @@ public class AuthService {
 
     @Transactional
     public User signup(SignupCommand command) {
+        if ((command.role() == Role.DRIVER) != (command.vehicle() != null)) {
+            throw new ApiException(UserErrorCode.INVALID_VEHICLE, command.role() == Role.DRIVER
+                    ? "Drivers must register a vehicle (type and plate)."
+                    : "Riders cannot register a vehicle.");
+        }
         User user = new User(
                 Ids.newId(clock),
                 command.role(),
@@ -74,7 +81,8 @@ public class AuthService {
                 new Email(command.email()),
                 new PhoneNumber(command.phone()),
                 passwordHasher.hash(command.password()),
-                clock.instant());
+                clock.instant(),
+                command.vehicle());
         try {
             users.insert(user);
         } catch (DuplicateUserException e) {
@@ -83,6 +91,7 @@ public class AuthService {
             throw switch (e.field()) {
                 case EMAIL -> new ApiException(UserErrorCode.EMAIL_TAKEN, "An account with this email already exists.");
                 case PHONE -> new ApiException(UserErrorCode.PHONE_TAKEN, "An account with this phone number already exists.");
+                case PLATE -> new ApiException(UserErrorCode.PLATE_TAKEN, "This vehicle is already registered to a driver.");
             };
         }
         log.info("Signed up {}", user);

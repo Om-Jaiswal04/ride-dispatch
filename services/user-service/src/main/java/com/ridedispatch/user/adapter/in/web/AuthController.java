@@ -10,6 +10,7 @@ import com.ridedispatch.user.application.AuthService;
 import com.ridedispatch.user.application.RefreshOutcome;
 import com.ridedispatch.user.application.UserErrorCode;
 import com.ridedispatch.user.domain.User;
+import com.ridedispatch.user.domain.Vehicle;
 import jakarta.validation.Valid;
 import java.net.URI;
 import org.springframework.http.CacheControl;
@@ -33,8 +34,9 @@ class AuthController {
 
     @PostMapping("/signup")
     ResponseEntity<UserResponse> signup(@Valid @RequestBody SignupRequest request) {
+        Vehicle vehicle = request.vehicle() == null ? null : toVehicle(request.vehicle());
         User user = auth.signup(new AuthService.SignupCommand(
-                request.role(), request.name(), request.email(), request.phone(), request.password()));
+                request.role(), request.name(), request.email(), request.phone(), request.password(), vehicle));
         return ResponseEntity.created(URI.create("/api/v1/users/me")).body(UserResponse.of(user));
     }
 
@@ -57,6 +59,14 @@ class AuthController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void logout(@Valid @RequestBody RefreshTokenRequest request) {
         auth.logout(request.refreshToken());
+    }
+
+    private static Vehicle toVehicle(AuthDtos.VehicleDto dto) {
+        try {
+            return new Vehicle(dto.type(), dto.plate());
+        } catch (IllegalArgumentException e) {
+            throw new ApiException(UserErrorCode.INVALID_VEHICLE, "Vehicle plate must be 4-12 letters or digits.");
+        }
     }
 
     /** Token responses must never be cached by browsers or proxies (RFC 6749 §5.1). */
