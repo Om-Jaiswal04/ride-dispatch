@@ -8,6 +8,28 @@ spring:
     redis:
       host: ${REDIS_HOST:localhost}
       port: ${REDIS_PORT:6379}
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    consumer:   # surge.v1 -> Redis
+      auto-offset-reset: earliest   # replays of old values are dropped by age (SurgeBoard)
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+    producer:   # supply samples: disposable, superseded every interval
+      acks: "1"
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      properties:
+        linger.ms: 5
+        max.block.ms: 2000
+        request.timeout.ms: 3000
+        delivery.timeout.ms: 5000
+    streams:
+      application-id: pricing-surge
+      state-dir: ${KAFKA_STREAMS_STATE_DIR:${java.io.tmpdir}/ride-dispatch/pricing-surge}
+      properties:
+        # Malformed input is already filtered in the topology; this covers bytes that are not even strings.
+        default.deserialization.exception.handler: org.apache.kafka.streams.errors.LogAndContinueExceptionHandler
+        commit.interval.ms: 1000
 
 server:
   port: ${PORT:8087}
@@ -44,6 +66,17 @@ rd:
     max-surge: 3.00
     pickup-speed-mps: 6
     eta-radius-meters: 5000
+    surge:
+      window: 5m
+      interval: 15s
+      sensitivity: 0.5      # multiplier rises 0.5 per unit of demand/supply ratio above the threshold
+      threshold: 1.0        # requests per available driver over the window before surge starts
+      min-demand: 3
+      alpha: 0.5            # EMA weight of the newest value
+      spill: 0.5            # neighbours get half of a hotspot's excess
+      supply-stale-after: 90s
+      sample-interval: 15s
+      publish-ttl: 3m
     # Must match the service areas of trip-service and location-service.
     cities:
       - id: blr

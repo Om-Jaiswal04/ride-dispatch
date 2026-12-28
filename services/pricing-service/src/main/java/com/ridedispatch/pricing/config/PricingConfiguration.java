@@ -4,6 +4,7 @@ import com.ridedispatch.common.domain.Clocks;
 import com.ridedispatch.driverstate.DriverStateRedis;
 import com.ridedispatch.pricing.application.PricingProperties;
 import com.ridedispatch.pricing.application.QuoteSigningProperties;
+import com.ridedispatch.pricing.application.SurgeSettings;
 import com.ridedispatch.quote.QuoteCodec;
 import com.uber.h3core.H3Core;
 import java.io.IOException;
@@ -15,7 +16,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.data.redis.core.StringRedisTemplate;
 
 @Configuration(proxyBeanMethods = false)
-@EnableConfigurationProperties({PricingProperties.class, QuoteSigningProperties.class})
+@EnableConfigurationProperties({PricingProperties.class, QuoteSigningProperties.class, SurgeSettings.class})
 class PricingConfiguration {
 
     @Bean

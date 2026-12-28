@@ -18,6 +18,8 @@ public final class Topics {
     public static final String NOTIFICATIONS = "notifications.v1";
     /** Surge multipliers per H3 cell (compacted). Key: h3 cell. */
     public static final String SURGE = "surge.v1";
+    /** Available drivers per H3 cell, sampled by pricing-service for the surge topology. Key: city id. */
+    public static final String SURGE_SUPPLY = "surge.supply.v1";
 
     static final String DEAD_LETTER_SUFFIX = ".DLT";
 

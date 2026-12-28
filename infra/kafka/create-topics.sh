@@ -24,6 +24,7 @@ create dispatch.events.v1  12  "retention.ms=$((7 * DAY))"
 create payment.events.v1    6  "retention.ms=$((7 * DAY))"
 create notifications.v1    12  "retention.ms=$DAY"
 create surge.v1             6  "cleanup.policy=compact"
+create surge.supply.v1      6  "retention.ms=$HOUR"
 
 # Dead-letter topics, named <topic>.DLT (Topics.deadLetterOf). NOTE: Spring Kafka's DeadLetterPublishingRecoverer
 # defaults to "<topic>-dlt", so every consumer configures its destination explicitly. It publishes to the SAME

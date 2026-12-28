@@ -37,6 +37,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 
 @Testcontainers(disabledWithoutDocker = true)
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
+        "rd.pricing.surge.enabled=false",
         "rd.quotes.active-key-id=test-1",
         "rd.quotes.keys.test-1=" + PricingServiceIntegrationTest.KEY_B64})
 @Import({RedisContainerConfig.class, PricingServiceIntegrationTest.TestBeans.class})

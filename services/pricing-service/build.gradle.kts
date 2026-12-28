@@ -14,10 +14,15 @@ dependencies {
 
     implementation(libs.spring.boot.starter.data.redis)
     implementation(libs.spring.boot.starter.actuator)
+    implementation(libs.spring.boot.starter.kafka)
+    implementation(libs.kafka.streams)
     implementation(libs.h3)
     runtimeOnly(libs.micrometer.registry.prometheus)
 
     testImplementation(project(":platform:common-test"))
     testImplementation(testFixtures(project(":platform:common-jwt")))
     testImplementation(libs.archunit.junit5)
+    testImplementation(libs.kafka.streams.test.utils)
+    testImplementation(libs.spring.boot.starter.kafka.test)
+    testImplementation(libs.awaitility)
 }
