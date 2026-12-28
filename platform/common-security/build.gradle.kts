@@ -7,6 +7,7 @@ description = "Servlet JWT resource-server conventions: token validation, role m
 
 dependencies {
     api(project(":platform:common-web"))
+    api(project(":platform:common-domain"))
     api(libs.spring.boot.starter.security.oauth2.resource.server)
 
     // Test fixtures (used by services' tests): mint RS256 tokens and serve a JWKS over HTTP.

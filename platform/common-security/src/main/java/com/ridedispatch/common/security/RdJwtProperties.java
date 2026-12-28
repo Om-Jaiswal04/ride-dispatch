@@ -18,7 +18,7 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
 @ConfigurationProperties("rd.security.jwt")
 public record RdJwtProperties(
         @Nullable URI jwkSetUri,
-        @DefaultValue("ride-dispatch-user-service") String issuer,
+        @DefaultValue("https://user-service.ride-dispatch.internal") String issuer,
         @DefaultValue("ride-dispatch") String audience,
         @DefaultValue({"/actuator/health/**", "/actuator/info", "/actuator/prometheus", "/error"}) List<String> publicPaths) {
 }

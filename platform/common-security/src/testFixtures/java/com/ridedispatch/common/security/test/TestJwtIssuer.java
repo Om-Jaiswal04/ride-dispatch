@@ -24,7 +24,7 @@ import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
 /** Mints RS256 tokens exactly like user-service does, signed with a throwaway in-memory key. */
 public final class TestJwtIssuer {
 
-    public static final String ISSUER = "ride-dispatch-user-service";
+    public static final String ISSUER = "https://user-service.ride-dispatch.internal";
     public static final String AUDIENCE = "ride-dispatch";
 
     private final RSAKey key;

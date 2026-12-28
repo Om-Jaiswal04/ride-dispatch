@@ -1,0 +1,436 @@
+package com.ridedispatch.user;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.ridedispatch.common.security.RdJwtValidators;
+import com.ridedispatch.common.test.MutableClock;
+import com.ridedispatch.common.test.PostgresContainerConfig;
+import com.ridedispatch.user.application.AuthService;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
+import org.springframework.context.annotation.Primary;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * Runs the real service (random port, real Postgres, real HTTP) and verifies the auth contract end to end,
+ * including the races that matter: concurrent signups and concurrent refreshes with one token.
+ */
+@Testcontainers(disabledWithoutDocker = true)
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
+        "rd.auth.signing-key.ephemeral=true",
+        "rd.auth.purge.enabled=false"})
+@Import({PostgresContainerConfig.class, UserServiceIntegrationTest.ClockConfig.class})
+class UserServiceIntegrationTest {
+
+    @TestConfiguration(proxyBeanMethods = false)
+    static class ClockConfig {
+        @Bean
+        @Primary
+        MutableClock testClock() {
+            return MutableClock.startingNow();
+        }
+    }
+
+    private static final JsonMapper JSON = JsonMapper.builder().build();
+    private static final HttpClient HTTP = HttpClient.newHttpClient();
+
+    @LocalServerPort
+    private int port;
+
+    @Autowired
+    private MutableClock clock;
+
+    @Autowired
+    private AuthService authService;
+
+    @Autowired
+    private JdbcClient jdbc;
+
+    record Response(int status, HttpResponse<String> raw, JsonNode body) {
+        String text(String field) {
+            return body.path(field).asString();
+        }
+
+        String header(String name) {
+            return raw.headers().firstValue(name).orElse(null);
+        }
+    }
+
+    @BeforeEach
+    void resetClock() {
+        // Shared context: put the clock back to real time, which is what the JWT validators compare against.
+        clock.set(Instant.now());
+    }
+
+    // ---------------------------------------------------------------- signup
+
+    @Test
+    void signupReturns201WithProfileAndNoSecrets() {
+        String email = uniqueEmail();
+        Response r = signup("RIDER", email, uniquePhone(), "correct-horse-battery");
+
+        assertThat(r.status()).isEqualTo(201);
+        assertThat(r.header("Location")).isEqualTo("/api/v1/users/me");
+        assertThat(r.text("role")).isEqualTo("RIDER");
+        assertThat(r.text("email")).isEqualTo(email);
+        assertThat(UUID.fromString(r.text("id")).version()).isEqualTo(7);
+        assertThat(r.raw().body()).doesNotContainIgnoringCase("password").doesNotContain("bcrypt");
+        String storedHash = jdbc.sql("SELECT password_hash FROM users WHERE email = :e").param("e", email).query(String.class).single();
+        assertThat(storedHash).startsWith("{bcrypt}$2");
+    }
+
+    @Test
+    void emailUniquenessIsCaseInsensitive() {
+        String email = uniqueEmail();
+        assertThat(signup("RIDER", email, uniquePhone(), "correct-horse-battery").status()).isEqualTo(201);
+
+        Response dup = signup("DRIVER", email.toUpperCase(), uniquePhone(), "correct-horse-battery");
+
+        assertThat(dup.status()).isEqualTo(409);
+        assertThat(dup.text("code")).isEqualTo("EMAIL_TAKEN");
+    }
+
+    @Test
+    void phoneUniquenessIsEnforced() {
+        String phone = uniquePhone();
+        assertThat(signup("RIDER", uniqueEmail(), phone, "correct-horse-battery").status()).isEqualTo(201);
+
+        Response dup = signup("RIDER", uniqueEmail(), phone, "correct-horse-battery");
+
+        assertThat(dup.status()).isEqualTo(409);
+        assertThat(dup.text("code")).isEqualTo("PHONE_TAKEN");
+    }
+
+    @Test
+    void invalidSignupListsEveryProblem() {
+        Response r = post("/api/v1/auth/signup", Map.of("role", "RIDER", "name", "Om", "email", "nope",
+                "phone", "12345", "password", "short"), null);
+
+        assertThat(r.status()).isEqualTo(400);
+        assertThat(r.text("code")).isEqualTo("VALIDATION_FAILED");
+        List<String> fields = new ArrayList<>();
+        r.body().path("errors").forEach(e -> fields.add(e.path("field").asString()));
+        assertThat(fields).containsExactly("email", "password", "phone");
+    }
+
+    @Test
+    void unknownRoleIsRejectedAsMalformed() {
+        Response r = post("/api/v1/auth/signup", Map.of("role", "ADMIN", "name", "Om", "email", uniqueEmail(),
+                "phone", uniquePhone(), "password", "correct-horse-battery"), null);
+        assertThat(r.status()).isEqualTo(400);
+        assertThat(r.text("code")).isEqualTo("MALFORMED_REQUEST");
+    }
+
+    @Test
+    void passwordsLongerThanBcryptCanHashAreRejected() {
+        Response r = signup("RIDER", uniqueEmail(), uniquePhone(), "é".repeat(40));   // 40 chars, 80 bytes
+        assertThat(r.status()).isEqualTo(400);
+        assertThat(r.body().path("errors").get(0).path("field").asString()).isEqualTo("password");
+    }
+
+    @Test
+    void concurrentSignupsWithOneEmailCreateExactlyOneAccount() throws Exception {
+        String email = uniqueEmail();
+        List<Integer> statuses = runConcurrently(8, i -> signup("RIDER", email, uniquePhone(), "correct-horse-battery").status());
+
+        assertThat(statuses).containsOnly(201, 409);
+        assertThat(statuses).filteredOn(s -> s == 201).hasSize(1);
+        assertThat(jdbc.sql("SELECT count(*) FROM users WHERE email = :e").param("e", email).query(Long.class).single()).isEqualTo(1);
+    }
+
+    // ---------------------------------------------------------------- login & tokens
+
+    @Test
+    void loginIssuesTokensVerifiableThroughThePublicJwks() {
+        String email = uniqueEmail();
+        String userId = signup("DRIVER", email, uniquePhone(), "correct-horse-battery").text("id");
+
+        Response login = login(email, "correct-horse-battery");
+
+        assertThat(login.status()).isEqualTo(200);
+        assertThat(login.header("Cache-Control")).isEqualTo("no-store");
+        assertThat(login.text("token_type")).isEqualTo("Bearer");
+        assertThat(login.body().path("expires_in").asLong()).isEqualTo(900);
+        assertThat(login.body().path("refresh_token_expires_in").asLong()).isEqualTo(Duration.ofDays(7).toSeconds());
+
+        // Verify exactly like another service would: fetch the JWKS over HTTP, apply the shared validators.
+        NimbusJwtDecoder decoder = NimbusJwtDecoder.withJwkSetUri(url("/.well-known/jwks.json")).build();
+        decoder.setJwtValidator(RdJwtValidators.create("https://user-service.ride-dispatch.internal", "ride-dispatch"));
+        Jwt jwt = decoder.decode(login.text("access_token"));
+
+        assertThat(jwt.getSubject()).isEqualTo(userId);
+        assertThat(jwt.getClaimAsStringList("roles")).containsExactly("DRIVER");
+        assertThat(jwt.getAudience()).containsExactly("ride-dispatch");
+        assertThat(jwt.getIssuer().toString()).isEqualTo("https://user-service.ride-dispatch.internal");
+        assertThat(Duration.between(jwt.getIssuedAt(), jwt.getExpiresAt())).isEqualTo(Duration.ofMinutes(15));
+        assertThat(jwt.getId()).isNotBlank();
+        String jwksKid = get("/.well-known/jwks.json", null).body().path("keys").get(0).path("kid").asString();
+        assertThat(jwt.getHeaders()).containsEntry("kid", jwksKid).containsEntry("alg", "RS256");
+    }
+
+    @Test
+    void wrongPasswordAndUnknownEmailAreIndistinguishable() {
+        String email = uniqueEmail();
+        signup("RIDER", email, uniquePhone(), "correct-horse-battery");
+
+        Response wrongPassword = login(email, "wrong-password-123");
+        Response unknownEmail = login(uniqueEmail(), "wrong-password-123");
+
+        assertThat(wrongPassword.status()).isEqualTo(401);
+        assertThat(unknownEmail.status()).isEqualTo(401);
+        assertThat(wrongPassword.text("code")).isEqualTo(unknownEmail.text("code")).isEqualTo("INVALID_CREDENTIALS");
+        assertThat(wrongPassword.text("detail")).isEqualTo(unknownEmail.text("detail"));
+    }
+
+    @Test
+    void loginEmailIsCaseInsensitive() {
+        String email = uniqueEmail();
+        signup("RIDER", email, uniquePhone(), "correct-horse-battery");
+        assertThat(login(email.toUpperCase(), "correct-horse-battery").status()).isEqualTo(200);
+    }
+
+    @Test
+    void meRequiresATokenAndReturnsTheCaller() {
+        String email = uniqueEmail();
+        signup("RIDER", email, uniquePhone(), "correct-horse-battery");
+        String token = login(email, "correct-horse-battery").text("access_token");
+
+        assertThat(get("/api/v1/users/me", null).status()).isEqualTo(401);
+        Response me = get("/api/v1/users/me", token);
+        assertThat(me.status()).isEqualTo(200);
+        assertThat(me.text("email")).isEqualTo(email);
+    }
+
+    // ---------------------------------------------------------------- refresh rotation
+
+    @Test
+    void refreshRotatesAndAReplayRevokesTheWholeSession() {
+        String r1 = loginNewUser().text("refresh_token");
+
+        Response rotated = refresh(r1);
+        assertThat(rotated.status()).isEqualTo(200);
+        String r2 = rotated.text("refresh_token");
+        assertThat(r2).isNotEqualTo(r1);
+        assertThat(rotated.text("access_token")).isNotBlank();
+
+        Response replay = refresh(r1);
+        assertThat(replay.status()).isEqualTo(401);
+        assertThat(replay.text("code")).isEqualTo("INVALID_REFRESH_TOKEN");
+        assertThat(refresh(r2).status()).as("legitimate successor is revoked too after a replay").isEqualTo(401);
+    }
+
+    @Test
+    void rotatedTokensAreLinkedToTheirSuccessorForAudit() {
+        String r1 = loginNewUser().text("refresh_token");
+        refresh(r1);
+        Map<String, Object> row = jdbc.sql("SELECT revoked_at, replaced_by FROM refresh_tokens WHERE token_hash = encode(sha256(convert_to(:t, 'UTF8')), 'hex')")
+                .param("t", r1).query().singleRow();
+        assertThat(row.get("revoked_at")).isNotNull();
+        assertThat(row.get("replaced_by")).isNotNull();
+    }
+
+    @Test
+    void concurrentRefreshesWithOneTokenNeverMintTwoSessions() throws Exception {
+        String r1 = loginNewUser().text("refresh_token");
+
+        List<Response> results = runConcurrently(6, i -> refresh(r1));
+
+        List<Response> ok = results.stream().filter(r -> r.status() == 200).toList();
+        assertThat(ok).hasSize(1);
+        assertThat(results).filteredOn(r -> r.status() != 200).allSatisfy(r -> assertThat(r.status()).isEqualTo(401));
+        // The others were replays, so the session is revoked: strict RFC 9700 behavior.
+        assertThat(refresh(ok.getFirst().text("refresh_token")).status()).isEqualTo(401);
+    }
+
+    @Test
+    void refreshTokenExpiresAfterItsSlidingLifetime() {
+        String r1 = loginNewUser().text("refresh_token");
+        clock.advance(Duration.ofDays(7).plusSeconds(1));
+        assertThat(refresh(r1).status()).isEqualTo(401);
+    }
+
+    @Test
+    void refreshingCannotExtendASessionBeyondItsMaximumLifetime() {
+        String token = loginNewUser().text("refresh_token");
+        for (int i = 1; i <= 4; i++) {          // day 6, 12, 18, 24
+            clock.advance(Duration.ofDays(6));
+            Response r = refresh(token);
+            assertThat(r.status()).as("refresh on day %d", i * 6).isEqualTo(200);
+            token = r.text("refresh_token");
+            if (i == 4) {
+                assertThat(r.body().path("refresh_token_expires_in").asLong())
+                        .as("capped by the 30-day session, not the 7-day sliding window")
+                        .isEqualTo(Duration.ofDays(6).toSeconds());
+            }
+        }
+        clock.advance(Duration.ofDays(6));      // day 30: the session is over
+        assertThat(refresh(token).status()).isEqualTo(401);
+    }
+
+    @Test
+    void logoutEndsTheSessionAndIsIdempotent() {
+        String r1 = loginNewUser().text("refresh_token");
+
+        assertThat(post("/api/v1/auth/logout", Map.of("refreshToken", r1), null).status()).isEqualTo(204);
+        assertThat(refresh(r1).status()).isEqualTo(401);
+        assertThat(post("/api/v1/auth/logout", Map.of("refreshToken", r1), null).status()).isEqualTo(204);
+        assertThat(post("/api/v1/auth/logout", Map.of("refreshToken", "never-issued"), null).status()).isEqualTo(204);
+    }
+
+    @Test
+    void purgeDeletesTokensOfLongExpiredSessions() {
+        String email = uniqueEmail();
+        signup("RIDER", email, uniquePhone(), "correct-horse-battery");
+        login(email, "correct-horse-battery");
+        clock.advance(Duration.ofDays(32));
+
+        assertThat(authService.purgeExpiredSessions()).isGreaterThanOrEqualTo(1);
+        long remaining = jdbc.sql("""
+                SELECT count(*) FROM refresh_tokens t JOIN users u ON u.id = t.user_id WHERE u.email = :e""")
+                .param("e", email).query(Long.class).single();
+        assertThat(remaining).isZero();
+    }
+
+    // ---------------------------------------------------------------- JWKS & ops endpoints
+
+    @Test
+    void jwksPublishesOnlyThePublicKeyAndIsCacheable() {
+        Response r = get("/.well-known/jwks.json", null);
+
+        assertThat(r.status()).isEqualTo(200);
+        assertThat(r.header("Cache-Control")).isEqualTo("max-age=300, public");
+        JsonNode key = r.body().path("keys").get(0);
+        assertThat(key.path("kty").asString()).isEqualTo("RSA");
+        assertThat(key.path("use").asString()).isEqualTo("sig");
+        assertThat(key.has("n") && key.has("e") && key.has("kid")).isTrue();
+        for (String privatePart : List.of("d", "p", "q", "dp", "dq", "qi")) {
+            assertThat(key.has(privatePart)).as("private parameter %s must never be published", privatePart).isFalse();
+        }
+    }
+
+    @Test
+    void operationalEndpointsArePublic() {
+        assertThat(get("/actuator/health", null).status()).isEqualTo(200);
+        assertThat(get("/actuator/health/readiness", null).status()).isEqualTo(200);
+        Response prometheus = getText("/actuator/prometheus");
+        assertThat(prometheus.status()).isEqualTo(200);
+        assertThat(prometheus.raw().body()).contains("application=\"user-service\"");
+    }
+
+    // ---------------------------------------------------------------- helpers
+
+    private Response loginNewUser() {
+        String email = uniqueEmail();
+        signup("RIDER", email, uniquePhone(), "correct-horse-battery");
+        Response login = login(email, "correct-horse-battery");
+        assertThat(login.status()).isEqualTo(200);
+        return login;
+    }
+
+    private Response signup(String role, String email, String phone, String password) {
+        return post("/api/v1/auth/signup",
+                Map.of("role", role, "name", "Test User", "email", email, "phone", phone, "password", password), null);
+    }
+
+    private Response login(String email, String password) {
+        return post("/api/v1/auth/login", Map.of("email", email, "password", password), null);
+    }
+
+    private Response refresh(String refreshToken) {
+        return post("/api/v1/auth/refresh", Map.of("refreshToken", refreshToken), null);
+    }
+
+    private Response post(String path, Object body, String token) {
+        HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(url(path)))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(body)));
+        return send(request, token);
+    }
+
+    private Response get(String path, String token) {
+        return send(HttpRequest.newBuilder(URI.create(url(path))).GET(), token);
+    }
+
+    private Response getText(String path) {
+        try {
+            HttpResponse<String> raw = HTTP.send(HttpRequest.newBuilder(URI.create(url(path))).GET().build(),
+                    HttpResponse.BodyHandlers.ofString());
+            return new Response(raw.statusCode(), raw, JSON.nullNode());
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private Response send(HttpRequest.Builder request, String token) {
+        if (token != null) {
+            request.header("Authorization", "Bearer " + token);
+        }
+        try {
+            HttpResponse<String> raw = HTTP.send(request.build(), HttpResponse.BodyHandlers.ofString());
+            JsonNode body = raw.body().isBlank() ? JSON.nullNode() : JSON.readTree(raw.body());
+            return new Response(raw.statusCode(), raw, body);
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private String url(String path) {
+        return "http://localhost:" + port + path;
+    }
+
+    private static String uniqueEmail() {
+        return "user-" + UUID.randomUUID() + "@example.com";
+    }
+
+    private static String uniquePhone() {
+        long n = Math.floorMod(UUID.randomUUID().getMostSignificantBits(), 9_000_000_000L) + 1_000_000_000L;
+        return "+91" + n;
+    }
+
+    private static <T> List<T> runConcurrently(int threads, java.util.function.IntFunction<T> task) throws Exception {
+        CountDownLatch start = new CountDownLatch(1);
+        try (ExecutorService pool = Executors.newFixedThreadPool(threads)) {
+            List<Future<T>> futures = new ArrayList<>();
+            for (int i = 0; i < threads; i++) {
+                int n = i;
+                Callable<T> call = () -> {
+                    start.await();
+                    return task.apply(n);
+                };
+                futures.add(pool.submit(call));
+            }
+            start.countDown();
+            List<T> results = new ArrayList<>();
+            for (Future<T> f : futures) {
+                results.add(f.get());
+            }
+            return results;
+        }
+    }
+}

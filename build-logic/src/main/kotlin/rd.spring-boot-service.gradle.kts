@@ -19,6 +19,13 @@ springBoot {
     }
 }
 
+// `./gradlew bootRun` targets local development: the 'local' profile (ephemeral keys, localhost infra) unless
+// SPRING_PROFILES_ACTIVE says otherwise.
+tasks.named<org.springframework.boot.gradle.tasks.run.BootRun>("bootRun") {
+    val profiles = providers.environmentVariable("SPRING_PROFILES_ACTIVE").orElse("local")
+    systemProperty("spring.profiles.active", profiles.get())
+}
+
 // Only the executable boot jar is a deliverable; the plain jar would just be confusing.
 tasks.named<Jar>("jar") {
     enabled = false

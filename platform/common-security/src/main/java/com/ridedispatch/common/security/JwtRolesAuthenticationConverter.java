@@ -1,5 +1,7 @@
 package com.ridedispatch.common.security;
 
+import com.ridedispatch.common.domain.Role;
+
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
@@ -29,7 +31,7 @@ public final class JwtRolesAuthenticationConverter implements Converter<Jwt, Abs
         }
         for (Role role : Role.values()) {
             if (names.contains(role.name())) {
-                authorities.add(new SimpleGrantedAuthority(role.authority()));
+                authorities.add(new SimpleGrantedAuthority(Roles.authority(role)));
             }
         }
         return authorities;

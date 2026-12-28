@@ -1,0 +1,5 @@
+# Local development only (bootRun activates this profile by default).
+rd:
+  auth:
+    signing-key:
+      ephemeral: true

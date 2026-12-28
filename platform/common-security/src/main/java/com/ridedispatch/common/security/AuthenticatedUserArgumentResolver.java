@@ -1,5 +1,7 @@
 package com.ridedispatch.common.security;
 
+import com.ridedispatch.common.domain.Role;
+
 import java.util.EnumSet;
 import java.util.Set;
 import java.util.UUID;
@@ -37,7 +39,7 @@ final class AuthenticatedUserArgumentResolver implements HandlerMethodArgumentRe
         Set<Role> roles = EnumSet.noneOf(Role.class);
         for (GrantedAuthority authority : jwt.getAuthorities()) {
             for (Role role : Role.values()) {
-                if (role.authority().equals(authority.getAuthority())) {
+                if (Roles.authority(role).equals(authority.getAuthority())) {
                     roles.add(role);
                 }
             }

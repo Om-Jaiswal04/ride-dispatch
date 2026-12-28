@@ -22,4 +22,5 @@ include(
     "platform:common-web",
     "platform:common-security",
     "platform:common-test",
+    "services:user-service",
 )

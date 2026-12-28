@@ -1,5 +1,7 @@
 package com.ridedispatch.common.security;
 
+import com.ridedispatch.common.domain.Role;
+
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
