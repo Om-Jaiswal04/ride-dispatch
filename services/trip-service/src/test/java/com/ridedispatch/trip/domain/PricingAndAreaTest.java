@@ -1,5 +1,7 @@
 package com.ridedispatch.trip.domain;
 
+import com.ridedispatch.common.domain.BoundingBox;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 

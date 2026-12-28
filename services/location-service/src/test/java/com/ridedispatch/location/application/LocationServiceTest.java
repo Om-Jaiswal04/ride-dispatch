@@ -1,0 +1,121 @@
+package com.ridedispatch.location.application;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.ridedispatch.common.domain.GeoPoint;
+import com.ridedispatch.common.domain.VehicleType;
+import com.ridedispatch.common.events.DriverLocationPing;
+import com.ridedispatch.common.test.MutableClock;
+import com.ridedispatch.common.web.error.ApiException;
+import com.ridedispatch.location.domain.DriverState;
+import com.ridedispatch.location.domain.DriverStatus;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+
+/** Ingest and shift rules, with an in-memory store recording what reaches Redis. */
+class LocationServiceTest {
+
+    private static final Instant NOW = Instant.parse("2026-12-28T10:00:00Z");
+    private static final GeoPoint MG_ROAD = GeoPoint.of(12.9756, 77.6066);
+
+    private final RecordingStore store = new RecordingStore();
+    private final MutableClock clock = new MutableClock(NOW);
+    private final SimpleMeterRegistry meters = new SimpleMeterRegistry();
+    private final LocationService service = new LocationService(store, new LocationProperties(
+            Duration.ofSeconds(20), Duration.ofSeconds(5), Duration.ofSeconds(20), Duration.ofHours(12),
+            List.of(new LocationProperties.CityProperties("blr", 12.80, 77.40, 13.20, 77.85))), clock, meters);
+
+    @Test
+    void appliesOnlyEachDriversNewestPingAndDropsAgedOnes() {
+        UUID a = UUID.randomUUID();
+        UUID b = UUID.randomUUID();
+        UUID offline = UUID.randomUUID();
+        store.shifts.put(a, "blr");
+        store.shifts.put(b, "blr");
+
+        LocationService.BatchResult result = service.applyPings(List.of(
+                ping(a, 12.970, NOW.minusSeconds(3)),
+                ping(a, 12.971, NOW.minusSeconds(1)),     // newest for a
+                ping(a, 12.972, NOW.minusSeconds(2)),
+                ping(b, 13.500, NOW.minusSeconds(1)),     // outside the area
+                ping(b, 12.980, NOW.minusSeconds(30)),    // too old
+                ping(offline, 12.97, NOW.minusSeconds(1))));
+
+        assertThat(result).isEqualTo(new LocationService.BatchResult(6, 2, 1, 0, 1, 2));
+        assertThat(store.updates).hasSize(2);
+        assertThat(store.updates.get(a).position().lat()).isEqualTo(12.971);
+        assertThat(store.updates.get(b).inArea()).isFalse();
+        assertThat(store.shiftLookups).as("one batched lookup").isEqualTo(1);
+        assertThat(meters.get("location.pings").tag("outcome", "applied").counter().count()).isEqualTo(2);
+        assertThat(meters.get("location.ingest.lag").timer().count()).isEqualTo(2);
+    }
+
+    @Test
+    void goingOnlineRequiresVehicleLocationAndServiceArea() {
+        UUID driver = UUID.randomUUID();
+        assertThatThrownBy(() -> service.goOnline(driver, null, MG_ROAD)).isInstanceOf(ApiException.class)
+                .extracting(e -> ((ApiException) e).errorCode()).isEqualTo(LocationErrorCode.VEHICLE_NOT_REGISTERED);
+        assertThatThrownBy(() -> service.goOnline(driver, VehicleType.ECONOMY, null))
+                .extracting(e -> ((ApiException) e).errorCode()).isEqualTo(LocationErrorCode.LOCATION_REQUIRED);
+        assertThatThrownBy(() -> service.goOnline(driver, VehicleType.ECONOMY, GeoPoint.of(19.07, 72.87)))
+                .extracting(e -> ((ApiException) e).errorCode()).isEqualTo(LocationErrorCode.OUTSIDE_SERVICE_AREA);
+        assertThat(store.shifts).isEmpty();
+    }
+
+    @Test
+    void nearbyOutsideAnyServiceAreaIsEmpty() {
+        assertThat(service.nearby(GeoPoint.of(19.07, 72.87), VehicleType.ECONOMY, 2000, 20).cityId()).isNull();
+    }
+
+    @Test
+    void nearbyRoundsPositionsForPrivacy() {
+        store.nearbyResult = List.of(GeoPoint.of(12.975649, 77.606651));
+        assertThat(service.nearby(MG_ROAD, VehicleType.ECONOMY, 2000, 20).cars()).containsExactly(GeoPoint.of(12.9756, 77.6067));
+    }
+
+    private static DriverLocationPing ping(UUID driver, double lat, Instant receivedAt) {
+        return new DriverLocationPing(1, driver, lat, 77.60, null, null, null, receivedAt);
+    }
+
+    record Update(GeoPoint position, boolean inArea) {
+    }
+
+    static final class RecordingStore implements DriverStateStore {
+        final Map<UUID, String> shifts = new HashMap<>();
+        final Map<UUID, Update> updates = new HashMap<>();
+        List<GeoPoint> nearbyResult = List.of();
+        int shiftLookups;
+
+        @Override public void goOnline(String c, UUID d, VehicleType t, GeoPoint p, Instant at, Duration s) { shifts.put(d, c); }
+        @Override public boolean goOffline(String c, UUID d) { return shifts.remove(d) != null; }
+        @Override public Optional<String> shiftCity(UUID d) { return Optional.ofNullable(shifts.get(d)); }
+        @Override public Map<UUID, String> shiftCities(Collection<UUID> ids) {
+            shiftLookups++;
+            Map<UUID, String> r = new HashMap<>();
+            ids.forEach(id -> { if (shifts.containsKey(id)) r.put(id, shifts.get(id)); });
+            return r;
+        }
+        @Override public Optional<DriverState> state(String c, UUID d) {
+            return Optional.of(new DriverState(c, DriverStatus.AVAILABLE, VehicleType.ECONOMY, MG_ROAD, NOW, NOW));
+        }
+        @Override public UpdateResult updateLocation(String c, UUID d, GeoPoint p, Instant at, boolean inArea) {
+            updates.put(d, new Update(p, inArea));
+            return UpdateResult.APPLIED;
+        }
+        @Override public List<UUID> staleCandidates(String c, Instant cutoff, int limit) { return new ArrayList<>(); }
+        @Override public boolean markStale(String c, UUID d, Instant cutoff) { return false; }
+        @Override public List<GeoPoint> nearby(String c, VehicleType t, GeoPoint center, double r, int limit) { return nearbyResult; }
+        @Override public long availableCount(String c, VehicleType t) { return 0; }
+        @Override public boolean tryAcquireLease(String n, String o, Duration ttl) { return true; }
+    }
+}

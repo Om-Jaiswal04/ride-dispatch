@@ -26,6 +26,7 @@ class ServiceDownTest {
     static void properties(DynamicPropertyRegistry registry) {
         registry.add("rd.services.user-service-url", () -> "http://127.0.0.1:" + CLOSED_PORT);
         registry.add("rd.services.trip-service-url", () -> "http://127.0.0.1:" + CLOSED_PORT);
+        registry.add("rd.services.location-service-url", () -> "http://127.0.0.1:" + CLOSED_PORT);
         registry.add("rd.security.jwt.jwk-set-uri", () -> JWKS.uri().toString());
     }
 

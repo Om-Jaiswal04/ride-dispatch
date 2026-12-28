@@ -2,7 +2,7 @@ package com.ridedispatch.trip.config;
 
 import com.ridedispatch.common.domain.Money;
 import com.ridedispatch.common.domain.VehicleType;
-import com.ridedispatch.trip.domain.BoundingBox;
+import com.ridedispatch.common.domain.BoundingBox;
 import com.ridedispatch.trip.domain.City;
 import com.ridedispatch.trip.domain.FareCard;
 import java.math.BigDecimal;

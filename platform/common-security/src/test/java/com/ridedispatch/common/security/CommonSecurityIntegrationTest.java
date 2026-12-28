@@ -61,6 +61,15 @@ class CommonSecurityIntegrationTest {
     }
 
     @Test
+    void vehicleTypeClaimIsExposedAndForeignValuesIgnored() {
+        assertThat(getMe(ISSUER.token(USER, c -> c.claim("roles", List.of("DRIVER")).claim("vehicle_type", "XL"))))
+                .bodyJson().extractingPath("$.vehicleType").isEqualTo("XL");
+        assertThat(getMe(ISSUER.token(USER, c -> c.claim("roles", List.of("DRIVER")).claim("vehicle_type", "SPACESHIP"))))
+                .bodyJson().extractingPath("$.vehicleType").isEqualTo("none");
+        assertThat(getMe(ISSUER.token(USER, "RIDER"))).bodyJson().extractingPath("$.vehicleType").isEqualTo("none");
+    }
+
+    @Test
     void missingTokenIs401ProblemWithBearerChallenge() {
         MvcTestResult result = mvc.get().uri("/probe/me").exchange();
 

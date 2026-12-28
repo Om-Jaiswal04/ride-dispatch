@@ -59,10 +59,19 @@ public final class HttpTestClient {
     }
 
     public Response post(String path, @Nullable Object body, @Nullable String bearerToken, Map<String, String> headers) {
+        return withBody("POST", path, body, bearerToken, headers);
+    }
+
+    public Response put(String path, @Nullable Object body, @Nullable String bearerToken) {
+        return withBody("PUT", path, body, bearerToken, Map.of());
+    }
+
+    private Response withBody(String method, String path, @Nullable Object body, @Nullable String bearerToken,
+            Map<String, String> headers) {
         HttpRequest.BodyPublisher publisher = body == null
                 ? HttpRequest.BodyPublishers.noBody()
                 : HttpRequest.BodyPublishers.ofString(body instanceof String s ? s : JSON.writeValueAsString(body));
-        HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(url(path))).POST(publisher);
+        HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(url(path))).method(method, publisher);
         if (body != null) {
             request.header("Content-Type", "application/json");
         }

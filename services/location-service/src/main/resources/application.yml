@@ -1,0 +1,64 @@
+spring:
+  application:
+    name: location-service
+  threads:
+    virtual:
+      enabled: true
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    consumer:
+      group-id: location-service
+      # Telemetry: a new consumer group starts at the live edge, never replays hours of stale pings.
+      auto-offset-reset: latest
+      max-poll-records: 500
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      properties:
+        fetch.max.wait.ms: 50
+    producer:   # dead-letter publishing only
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+    listener:
+      type: batch
+      ack-mode: batch
+      concurrency: 3
+
+server:
+  port: ${PORT:8084}
+  shutdown: graceful
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  metrics:
+    tags:
+      application: ${spring.application.name}
+
+rd:
+  security:
+    jwt:
+      jwk-set-uri: ${JWK_SET_URI:http://localhost:8081/.well-known/jwks.json}
+      public-paths:
+        - /.well-known/oauth-protected-resource
+        - /actuator/health/**
+        - /actuator/info
+        - /actuator/prometheus
+        - /error
+  location:
+    stale-after: 20s
+    sweep-interval: 5s
+    max-ping-age: 20s
+    max-shift: 12h
+    # Must match trip-service's service areas.
+    cities:
+      - { id: blr, min-lat: 12.80, min-lng: 77.40, max-lat: 13.20, max-lng: 77.85 }

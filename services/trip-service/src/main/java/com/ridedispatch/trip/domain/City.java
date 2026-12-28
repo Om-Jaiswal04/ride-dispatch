@@ -1,5 +1,7 @@
 package com.ridedispatch.trip.domain;
 
+import com.ridedispatch.common.domain.BoundingBox;
+
 import com.ridedispatch.common.domain.GeoPoint;
 import com.ridedispatch.common.domain.VehicleType;
 import java.util.Currency;

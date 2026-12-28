@@ -19,7 +19,8 @@ class SecurityTestApplication {
 
         @GetMapping("/probe/me")
         Map<String, Object> me(AuthenticatedUser user) {
-            return Map.of("id", user.id().toString(), "roles", user.roles());
+            return Map.of("id", user.id().toString(), "roles", user.roles(),
+                    "vehicleType", user.vehicleType() == null ? "none" : user.vehicleType().name());
         }
 
         @PostMapping("/probe/rides")

@@ -1,6 +1,8 @@
 package com.ridedispatch.common.security;
 
 import com.ridedispatch.common.domain.Role;
+import com.ridedispatch.common.domain.VehicleType;
+import com.ridedispatch.common.jwt.RdClaims;
 
 import java.util.EnumSet;
 import java.util.Set;
@@ -44,6 +46,20 @@ final class AuthenticatedUserArgumentResolver implements HandlerMethodArgumentRe
                 }
             }
         }
-        return new AuthenticatedUser(UUID.fromString(jwt.getToken().getSubject()), roles);
+        return new AuthenticatedUser(UUID.fromString(jwt.getToken().getSubject()), roles, vehicleType(jwt));
+    }
+
+    /** An unknown or malformed claim value is treated as absent, never trusted. */
+    private static @Nullable VehicleType vehicleType(JwtAuthenticationToken jwt) {
+        String claim = jwt.getToken().getClaimAsString(RdClaims.VEHICLE_TYPE);
+        if (claim == null) {
+            return null;
+        }
+        for (VehicleType type : VehicleType.values()) {
+            if (type.name().equals(claim)) {
+                return type;
+            }
+        }
+        return null;
     }
 }

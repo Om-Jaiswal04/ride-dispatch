@@ -1,8 +1,6 @@
-package com.ridedispatch.trip.domain;
+package com.ridedispatch.common.domain;
 
-import com.ridedispatch.common.domain.GeoPoint;
-
-/** A lat/lng rectangle; a deliberately simple service-area shape (no antimeridian-crossing cities). */
+/** A lat/lng rectangle (inclusive); a deliberately simple service-area shape. Cities crossing the antimeridian are not supported. */
 public record BoundingBox(double minLat, double minLng, double maxLat, double maxLng) {
 
     public BoundingBox {

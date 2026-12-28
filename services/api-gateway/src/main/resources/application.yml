@@ -20,6 +20,10 @@ spring:
               uri: ${rd.services.trip-service-url}
               predicates:
                 - Path=/api/v1/rides/**,/api/v1/riders/**
+            - id: location-service
+              uri: ${rd.services.location-service-url}
+              predicates:
+                - Path=/api/v1/drivers/**
 
 server:
   port: ${PORT:8080}
@@ -39,10 +43,11 @@ management:
       application: ${spring.application.name}
 
 rd:
-  # Downstream base URLs (env: RD_SERVICES_USERSERVICEURL, RD_SERVICES_TRIPSERVICEURL).
+  # Downstream base URLs (env: RD_SERVICES_USERSERVICEURL, RD_SERVICES_TRIPSERVICEURL, ...).
   services:
     user-service-url: http://localhost:8081
     trip-service-url: http://localhost:8082
+    location-service-url: http://localhost:8084
   security:
     jwt:
       jwk-set-uri: ${rd.services.user-service-url}/.well-known/jwks.json
