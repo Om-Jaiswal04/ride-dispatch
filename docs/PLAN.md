@@ -787,6 +787,7 @@ written.** Observability starts in Phase 0, not Phase 7.
 |---|---|---|
 | 0 | ✅ Complete | Build + 80 tests incl. Testcontainers; Compose stack checked end to end (health, topics/retention, DB role isolation, localhost-only ports, Grafana→Prometheus) |
 | 1 | ✅ Complete | 220+ tests (unit, property-based, ArchUnit, Testcontainers integration, gateway with stub backends); `scripts/smoke-phase1.sh` — 17 end-to-end checks through the gateway against real services and infrastructure |
+| 2 | ✅ Complete | 279 tests; 5,000-driver simulation (no ramp-up) — 1,250 pings/s, ingest lag p99 9.5 ms, vanished drivers hidden in 26 s, Grafana dashboard verified — see [BENCHMARKS.md](BENCHMARKS.md) |
 
 ### 16.2 Implementation log
 
@@ -811,6 +812,22 @@ is the delta.)
 - **Token issuer** is URL-shaped (`https://user-service.ride-dispatch.internal`): Spring's `Jwt#getIssuer()` converts
   `iss` to a URL and throws for plain strings.
 
+**Phase 2**
+- **Vehicle type comes from the token:** drivers register a vehicle at signup (user-service `vehicles` table) and
+  their access token carries `vehicle_type`; location-service never trusts the app for the vehicle class.
+- **One city per shift:** the city is resolved from the go-online location and recorded in a global `shift:<id>` key
+  (routing for pings); pings outside the service area keep tracking the driver but remove them from matching.
+- **Pings are telemetry, not domain events:** `DriverLocationPing` is a small flat record, not wrapped in the
+  `EventEnvelope`; the producer uses acks=1 and drops (counts) pings during Kafka trouble instead of stalling drivers.
+- **realtime-gateway is its own edge (port 8083)**, not routed through api-gateway; tokens may come as
+  `?access_token=` for browsers. Sockets close at token expiry (4001); clients refresh and reconnect.
+- **Rider map endpoint** (`GET /api/v1/drivers/nearby`) added: rounded positions, no driver identities.
+- **Pipelining deferred** to Phase 8 (one script call per ping today) so the optimization can be measured.
+- **Bounded concurrency added** after the first 5,000-driver run failed: load shedding in every servlet service,
+  fixed connection pool per downstream service at the gateway, client backoff with jitter →
+  [ADR-0015](adr/0015-bounded-concurrency-load-shedding.md), [BENCHMARKS.md](BENCHMARKS.md).
+- **Hide-time bound corrected:** worst case is stale threshold + sweep delay + sweep duration (measured 26 s), not 25 s.
+
 **Gotchas found by tests (worth knowing)**
 - JDK `Instant.now()` has nanosecond resolution, PostgreSQL `timestamptz` microseconds, and pgjdbc rounds half-up: a
   stored expiry could land 0.5 µs after the computed one, making a boundary test fail intermittently. Fix: application
@@ -823,6 +840,12 @@ is the delta.)
 - Spring Cloud Gateway only adds `X-Forwarded-*` headers for requests from `trusted-proxies` (CVE-2025-41235 hardening).
 - Kafka KRaft `CLUSTER_ID` must be a base64url-encoded 16-byte UUID (22 chars), or storage formatting fails on boot.
 - A long-lived Gradle daemon keeps the Unix groups it started with: after joining the `docker` group, run `./gradlew --stop`.
+- Virtual threads remove the thread pool's implicit concurrency limit: 5,000 concurrent requests OOM'd a 384 MB service.
+  Bound concurrency explicitly (ADR-0015).
+- Spring Cloud Gateway's default HTTP client pool is `elastic` (unbounded).
+- `String.format("%.1f", 359.97)` is `"360.0"` — round before range-limiting values that go on the wire.
+- ArchUnit fails rules that match no classes (`failOnEmptyShould`) — it caught a copied rule pointing at a package
+  the service doesn't have.
 
 ---
 

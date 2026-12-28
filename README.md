@@ -12,6 +12,7 @@ Gradle 9.9 · Testcontainers 2 · Docker Compose → Kubernetes
 | [docs/PLAN.md](docs/PLAN.md) | Full architecture & build plan: requirements, estimates, data model, algorithms, roadmap |
 | [docs/architecture.md](docs/architecture.md) | C4 diagrams and implementation status |
 | [docs/adr/](docs/adr/) | Architecture Decision Records |
+| [docs/BENCHMARKS.md](docs/BENCHMARKS.md) | Measured results, including the runs that failed and why |
 
 ## Status
 
@@ -19,7 +20,8 @@ Gradle 9.9 · Testcontainers 2 · Docker Compose → Kubernetes
 |---|---|---|
 | 0 — Foundations | Build system, platform libraries, local infra, CI | ✅ Complete |
 | 1 — Walking skeleton | user-service, trip-service, api-gateway | ✅ Complete — verified end to end through the gateway |
-| 2 — Location pipeline | realtime-gateway, location-service, simulator | ⏳ Next |
+| 2 — Location pipeline | realtime-gateway, location-service, simulator, Grafana dashboard | ✅ Complete — 5,000 drivers, ingest p99 9.5 ms ([benchmarks](docs/BENCHMARKS.md)) |
+| 3 — Dispatch core | dispatch-service, outbox, driver reservation | ⏳ Next |
 
 See the [roadmap](docs/PLAN.md#16-phased-roadmap) and [implementation notes](docs/PLAN.md#162-implementation-log).
 
@@ -61,8 +63,23 @@ Each in its own terminal (`bootRun` uses the `local` profile: ephemeral signing 
 ./gradlew :services:trip-service:bootRun    # :8082
 ./gradlew :services:api-gateway:bootRun     # :8080  <- clients talk to this one
 
+./gradlew :services:location-service:bootRun   # :8084
+./gradlew :services:realtime-gateway:bootRun   # :8083  <- driver WebSockets connect here
+
 scripts/smoke-phase1.sh                     # end-to-end check through the gateway (17 checks)
 ```
+
+### Simulate drivers
+
+```bash
+docker compose -f infra/docker-compose.yml --profile obs up -d       # + Prometheus/Grafana
+./gradlew :simulator:bootRun --args='--rd.simulator.drivers=500 --rd.simulator.duration=5m'
+# Grafana → "Ride Dispatch / Location Pipeline": http://localhost:3000/d/location-pipeline
+```
+
+Simulated drivers sign up (accounts are reused across runs), log in, go online over REST and stream a ping every 4 s
+over the WebSocket. `--rd.simulator.ramp-up=0s` starts them all at once (reconnect-storm test);
+`--rd.simulator.go-offline-on-exit=false` makes them vanish abruptly (stale-detection test).
 
 ### Try it
 
@@ -82,13 +99,16 @@ curl -s -X POST $GW/api/v1/rides -H "Authorization: Bearer $TOKEN" -H 'Idempoten
 | Auth (public) | `POST /api/v1/auth/signup`, `/login`, `/refresh`, `/logout`; `GET /.well-known/jwks.json` |
 | Account | `GET /api/v1/users/me` |
 | Rides (rider) | `POST /api/v1/rides` (requires `Idempotency-Key`), `GET /api/v1/rides/{id}`, `POST /api/v1/rides/{id}/cancel`, `GET /api/v1/riders/me/rides?limit=&cursor=` |
+| Drivers | `PUT/GET /api/v1/drivers/me/availability` (driver), `GET /api/v1/drivers/nearby?lat=&lng=&vehicleType=` (rider map) |
+| Driver WebSocket | `ws://localhost:8083/ws/driver` with `Authorization: Bearer …`; send `{"type":"LOC","lat":..,"lng":..,"heading":..,"speed":..,"ts":..}` every ~4 s |
 
 Errors are always `application/problem+json` with a stable `code` (e.g. `RIDE_ALREADY_ACTIVE`, `INVALID_CREDENTIALS`).
 
 | Local endpoint | URL / address | Credentials |
 |---|---|---|
 | **API gateway** | http://localhost:8080 | JWT from `/api/v1/auth/login` |
-| user-service / trip-service | http://localhost:8081 / :8082 (direct; prefer the gateway) | JWT |
+| user-service / trip-service / location-service | http://localhost:8081 / :8082 / :8084 (direct; prefer the gateway) | JWT |
+| realtime-gateway (WebSocket) | ws://localhost:8083/ws/driver | driver JWT |
 | PostgreSQL | `localhost:5432` — `users_db`, `trips_db`, `payments_db` | one role per service, e.g. `trip_service` / `trip_service` |
 | Redis | `localhost:6379` | — |
 | Kafka | `localhost:9092` | — |
@@ -114,6 +134,9 @@ services/
   api-gateway/          Spring Cloud Gateway (WebFlux): routing, edge JWT check, edge Problem Details
   user-service/         Accounts, bcrypt, RS256 access tokens, rotating refresh tokens, JWKS
   trip-service/         Trip state machine, idempotent ride requests, history (keyset pagination)
+  location-service/     Driver shifts, Kafka ping ingest → Redis GEO via Lua, stale sweeper, rider map
+  realtime-gateway/     Driver WebSocket edge (WebFlux): auth, validation, throttling → Kafka
+simulator/              Thousands of simulated drivers through the public APIs (virtual threads)
 scripts/                End-to-end smoke tests
 infra/
   docker-compose.yml    Local infrastructure

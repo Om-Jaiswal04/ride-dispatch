@@ -48,7 +48,7 @@ class GatewayErrorHandler implements ErrorWebExceptionHandler {
                 HttpStatus resolved = HttpStatus.resolve(rse.getStatusCode().value());
                 return resolved == null ? HttpStatus.INTERNAL_SERVER_ERROR : resolved;
             }
-            if (t instanceof ConnectException) {
+            if (t instanceof ConnectException || isPoolExhaustion(t)) {
                 return HttpStatus.SERVICE_UNAVAILABLE;
             }
             if (t instanceof TimeoutException) {
@@ -56,6 +56,15 @@ class GatewayErrorHandler implements ErrorWebExceptionHandler {
             }
         }
         return HttpStatus.INTERNAL_SERVER_ERROR;
+    }
+
+    /**
+     * Reactor Netty's connection pool rejects acquisitions when the bulkhead is full (timeout or pending limit). Its
+     * exception types live in a shaded package, so they are matched by name rather than imported.
+     */
+    private static boolean isPoolExhaustion(Throwable t) {
+        String name = t.getClass().getSimpleName();
+        return name.equals("PoolAcquireTimeoutException") || name.equals("PoolAcquirePendingLimitException");
     }
 
     private static String detailFor(HttpStatus status) {

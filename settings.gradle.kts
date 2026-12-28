@@ -28,4 +28,5 @@ include(
     "services:realtime-gateway",
     "services:user-service",
     "services:trip-service",
+    "simulator",
 )

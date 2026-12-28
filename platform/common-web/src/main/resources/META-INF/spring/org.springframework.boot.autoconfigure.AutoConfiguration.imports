@@ -1,1 +1,2 @@
 com.ridedispatch.common.web.autoconfigure.CommonWebAutoConfiguration
+com.ridedispatch.common.web.autoconfigure.LoadSheddingAutoConfiguration

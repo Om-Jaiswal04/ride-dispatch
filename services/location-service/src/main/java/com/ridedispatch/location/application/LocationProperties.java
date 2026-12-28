@@ -11,7 +11,9 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  * {@code rd.location.*}.
  *
  * @param staleAfter    no ping for this long → driver hidden from matching (5 missed 4-second pings)
- * @param sweepInterval how often the stale sweeper runs; worst-case hide delay = staleAfter + sweepInterval
+ * @param sweepInterval pause between sweeper runs (fixed delay, so the period is this plus the sweep's own duration);
+ *                      worst-case hide delay = staleAfter + sweepInterval + sweep duration (measured: 26 s for 5,000
+ *                      drivers vanishing at once)
  * @param maxPingAge    pings older than this when processed are dropped (they would be stale anyway)
  * @param maxShift      live state expires after this even if never ended explicitly (driving-hours policy)
  * @param cities        service areas; must match trip-service's (Phase 8: shared configuration source)

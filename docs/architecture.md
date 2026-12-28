@@ -86,8 +86,9 @@ flowchart TB
 | user-service (accounts, RS256 tokens, rotating refresh tokens, JWKS) | 1 | ✅ Done |
 | trip-service (state machine, idempotent requests, history) | 1 | ✅ Done |
 | api-gateway (routing, edge JWT check, edge Problem Details) | 1 | ✅ Done |
-| realtime-gateway, location-service, simulator | 2 | ⏳ Next |
-| dispatch-service | 3 | — |
+| realtime-gateway, location-service, simulator, Location Pipeline dashboard | 2 | ✅ Done (5,000-driver run, see BENCHMARKS.md) |
+| Load shedding (services) + bulkheads (gateway) | 2 | ✅ Done (ADR-0015) |
+| dispatch-service | 3 | ⏳ Next |
 | pricing-service | 5 | — |
 | payment-service | 6 | — |
 
@@ -113,6 +114,31 @@ sequenceDiagram
     T-->>C: 202 Accepted, Location: /api/v1/rides/{id}
 ```
 
+### Location pipeline (Phase 2)
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant D as Driver app
+    participant R as realtime-gateway :8083
+    participant K as Kafka driver.location.v1
+    participant L as location-service :8084
+    participant X as Redis
+    D->>L: PUT /api/v1/drivers/me/availability AVAILABLE + location (via api-gateway)
+    L->>X: Lua go-online: hash + GEOADD geo:{city}:TYPE + shift key
+    D->>R: WebSocket /ws/driver (JWT checked at the upgrade)
+    loop every ~4 s
+        D->>R: {"type":"LOC", lat, lng, ...}
+        R->>R: validate, throttle (1/s), stamp receivedAt
+        R-)K: DriverLocationPing (key = driverId, acks=1)
+    end
+    K-)L: batch (≤500): newest ping per driver, drop > 20 s old
+    L->>X: Lua update-location (ordering, area check, revive STALE)
+    loop every 5 s (leader via Redis lease)
+        L->>X: drivers silent > 20 s → Lua mark-stale (hidden from matching)
+    end
+```
+
 ## Cross-cutting conventions (already enforced)
 
 - **Errors:** every servlet service returns `application/problem+json` with a stable `code`, the request
@@ -122,3 +148,5 @@ sequenceDiagram
 - **Ids:** UUIDv7 (time-ordered) for primary keys and event ids.
 - **Null-safety:** packages are `@NullMarked` (JSpecify); nullable values are explicitly `@Nullable`.
 - **Infra drift:** test container images and Kafka topics are checked against Compose and the topic script in CI.
+- **Bounded concurrency:** every servlet service sheds load above 256 in-flight requests (503 + Retry-After); the
+  gateway caps connections per downstream service (ADR-0015).
