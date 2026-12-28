@@ -343,6 +343,18 @@ class RealtimeGatewayIntegrationTest {
     }
 
     @Test
+    void everyIdleConnectionGetsTheIdleCloseCode() throws Exception {
+        List<TestSocket> idle = new ArrayList<>();
+        for (int i = 0; i < 10; i++) {
+            idle.add(connect(driverToken(UUID.randomUUID())));
+            idle.add(connectRider(UUID.randomUUID()));
+        }
+        for (TestSocket socket : idle) {
+            assertThat(socket.awaitClose(Duration.ofSeconds(10))).as("4002, never a bare close (1005)").isEqualTo(4002);
+        }
+    }
+
+    @Test
     void connectionsAreCountedInMetrics() {
         connect(driverToken(driver));
         HttpTestClient http = new HttpTestClient(port);

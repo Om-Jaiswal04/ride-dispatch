@@ -6,7 +6,6 @@ import java.time.Instant;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ArrayBlockingQueue;
-import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.slf4j.Logger;
@@ -90,11 +89,20 @@ abstract class UserSocketHandler implements WebSocketHandler {
         Connection connection = new Connection(session, UUID.fromString(token.getSubject()),
                 Sinks.many().unicast().onBackpressureBuffer(new ArrayBlockingQueue<>(64)));
 
+        // Idle detection is a watchdog that restarts on every inbound message, NOT a timeout() on receive():
+        // cancelling the inbound stream makes Reactor Netty close the connection itself (status 1005), racing the
+        // explicit 4002 close. Like token expiry, the watchdog closes with its status first; only then is the rest
+        // cancelled.
+        Sinks.Many<Boolean> activity = Sinks.many().unicast().onBackpressureBuffer();
+        Mono<Void> idle = activity.asFlux().startWith(Boolean.TRUE)
+                .switchMap(any -> Mono.delay(properties.idleTimeout()))
+                .next()
+                .then(Mono.defer(() -> session.close(IDLE)));
+
         Mono<Void> input = session.receive()
-                .timeout(properties.idleTimeout())
+                .doOnNext(message -> activity.tryEmitNext(Boolean.TRUE))
                 .filter(message -> message.getType() == WebSocketMessage.Type.TEXT)
                 .concatMap(message -> onText(connection, message.getPayloadAsText()))
-                .onErrorResume(TimeoutException.class, e -> session.close(IDLE))
                 .doFinally(signal -> connection.outbound.tryEmitComplete())
                 .then();
         Mono<Void> output = session.send(connection.outbound.asFlux().map(session::textMessage));
@@ -107,7 +115,7 @@ abstract class UserSocketHandler implements WebSocketHandler {
         openConnections.incrementAndGet();
         connections.register(connection.userId, connection.outbound);
         log.debug("{} {} connected", role, connection.userId);
-        return Mono.firstWithSignal(Mono.when(input, output), expiry)
+        return Mono.firstWithSignal(Mono.when(input, output), expiry, idle)
                 .doFinally(signal -> {
                     connections.unregister(connection.userId, connection.outbound);
                     openConnections.decrementAndGet();
