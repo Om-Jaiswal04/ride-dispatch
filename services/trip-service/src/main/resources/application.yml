@@ -11,6 +11,20 @@ spring:
     hikari:
       maximum-pool-size: 10
 
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    producer:
+      # Domain events: durable and ordered — all in-sync replicas, idempotent producer (the defaults, made explicit).
+      acks: all
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      properties:
+        enable.idempotence: true
+        linger.ms: 5
+        max.block.ms: 5000
+        request.timeout.ms: 10000
+        delivery.timeout.ms: 20000   # Kafka requires >= linger.ms + request.timeout.ms
+
 server:
   port: ${PORT:8082}
   shutdown: graceful

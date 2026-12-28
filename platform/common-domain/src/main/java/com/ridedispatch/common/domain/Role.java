@@ -6,5 +6,12 @@ package com.ridedispatch.common.domain;
  */
 public enum Role {
     RIDER,
-    DRIVER
+    DRIVER,
+    /** Service role for dispatch-service (OAuth2 client credentials); never assignable to a user account. */
+    DISPATCHER;
+
+    /** Roles a person can sign up with. */
+    public boolean isUserRole() {
+        return this == RIDER || this == DRIVER;
+    }
 }

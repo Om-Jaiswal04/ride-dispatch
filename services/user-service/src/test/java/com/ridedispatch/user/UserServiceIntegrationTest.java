@@ -160,6 +160,14 @@ class UserServiceIntegrationTest {
     }
 
     @Test
+    void serviceRolesCannotBeObtainedBySigningUp() {
+        Response r = http.post("/api/v1/auth/signup", Map.of("role", "DISPATCHER", "name", "Mallory", "email", uniqueEmail(),
+                "phone", uniquePhone(), "password", "correct-horse-battery"), null);
+        assertThat(r.status()).isEqualTo(400);
+        assertThat(r.text("code")).isEqualTo("INVALID_ROLE");
+    }
+
+    @Test
     void unknownRoleIsRejectedAsMalformed() {
         Response r = http.post("/api/v1/auth/signup", Map.of("role", "ADMIN", "name", "Om", "email", uniqueEmail(),
                 "phone", uniquePhone(), "password", "correct-horse-battery"), null);

@@ -57,6 +57,7 @@ public class RideService {
     private static final Logger log = LoggerFactory.getLogger(RideService.class);
 
     private final TripRepository trips;
+    private final TripStore store;
     private final IdempotencyKeyRepository idempotencyKeys;
     private final ServiceAreas serviceAreas;
     private final TripPolicy policy;
@@ -66,12 +67,14 @@ public class RideService {
 
     public RideService(
             TripRepository trips,
+            TripStore store,
             IdempotencyKeyRepository idempotencyKeys,
             ServiceAreas serviceAreas,
             TripPolicy policy,
             Clock clock,
             PlatformTransactionManager transactionManager) {
         this.trips = trips;
+        this.store = store;
         this.idempotencyKeys = idempotencyKeys;
         this.serviceAreas = serviceAreas;
         this.policy = policy;
@@ -132,7 +135,7 @@ public class RideService {
                 .estimate(straightLineMeters * policy.roadDistanceFactor(), NO_SURGE);
         Trip trip = Trip.request(Ids.newId(clock), command.riderId(), city.id(), command.vehicleType(),
                 command.pickup(), command.dropoff(), fare, NO_SURGE, now);
-        trips.insert(trip);
+        store.insert(trip);
         idempotencyKeys.insert(command.riderId(), command.idempotencyKey(), requestHash, trip.id(), now);
         log.info("Ride {} requested by rider {} in {}", trip.id(), trip.riderId(), city.id());
         return new RequestRideResult(trip, false);
@@ -210,7 +213,7 @@ public class RideService {
                                 "A ride in status " + e.current() + " can no longer be cancelled.",
                                 Map.of("currentStatus", e.current().name()));
                     }
-                    trips.update(trip);
+                    store.update(trip);
                     return trip;
                 }));
             } catch (ConcurrentTripModificationException e) {

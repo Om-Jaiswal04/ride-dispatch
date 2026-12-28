@@ -9,6 +9,7 @@ public enum UserErrorCode implements ErrorCode {
     PHONE_TAKEN(HttpStatus.CONFLICT, "Phone number already registered"),
     PLATE_TAKEN(HttpStatus.CONFLICT, "Vehicle already registered"),
     INVALID_VEHICLE(HttpStatus.BAD_REQUEST, "Invalid vehicle"),
+    INVALID_ROLE(HttpStatus.BAD_REQUEST, "Invalid role"),
     INVALID_CREDENTIALS(HttpStatus.UNAUTHORIZED, "Invalid credentials"),
     INVALID_REFRESH_TOKEN(HttpStatus.UNAUTHORIZED, "Invalid refresh token"),
     USER_NOT_FOUND(HttpStatus.NOT_FOUND, "User not found");

@@ -24,6 +24,9 @@ public interface TripRepository {
 
     Optional<Trip> findActiveByRider(UUID riderId);
 
+    /** Trips still SEARCHING that were requested before {@code cutoff}, oldest first (reconciler). */
+    List<Trip> findSearchingRequestedBefore(java.time.Instant cutoff, int limit);
+
     /** Rider's trips, newest first, strictly older than {@code before} (exclusive) when given. */
     List<Trip> findByRider(UUID riderId, @Nullable UUID before, int limit);
 }

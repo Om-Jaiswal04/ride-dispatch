@@ -103,6 +103,13 @@ class JdbcTripRepository implements TripRepository {
     }
 
     @Override
+    public List<Trip> findSearchingRequestedBefore(Instant cutoff, int limit) {
+        return jdbc.sql("SELECT " + COLUMNS + " FROM trips WHERE status = 'SEARCHING' AND requested_at < :cutoff "
+                        + "ORDER BY requested_at LIMIT :limit")
+                .param("cutoff", utc(cutoff)).param("limit", limit).query(JdbcTripRepository::map).list();
+    }
+
+    @Override
     public List<Trip> findByRider(UUID riderId, @Nullable UUID before, int limit) {
         // UUIDv7 ids sort by creation time and PostgreSQL compares UUIDs bytewise, so "id < cursor ORDER BY id DESC"
         // is a stable, index-only keyset pagination (no OFFSET, no duplicate/missing rows under concurrent inserts).

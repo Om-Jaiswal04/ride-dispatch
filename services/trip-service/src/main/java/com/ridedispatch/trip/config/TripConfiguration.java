@@ -1,7 +1,9 @@
 package com.ridedispatch.trip.config;
 
 import com.ridedispatch.common.domain.Clocks;
+import com.ridedispatch.trip.adapter.out.messaging.OutboxRelay;
 import com.ridedispatch.trip.application.RideService;
+import com.ridedispatch.trip.application.TripCommandService;
 import com.ridedispatch.trip.application.ServiceAreas;
 import com.ridedispatch.trip.application.TripPolicy;
 import java.time.Clock;
@@ -37,9 +39,13 @@ class TripConfiguration {
         private static final Logger log = LoggerFactory.getLogger(Housekeeping.class);
 
         private final RideService rides;
+        private final OutboxRelay relay;
+        private final TripCommandService commands;
 
-        Housekeeping(RideService rides) {
+        Housekeeping(RideService rides, OutboxRelay relay, TripCommandService commands) {
             this.rides = rides;
+            this.relay = relay;
+            this.commands = commands;
         }
 
         @Scheduled(fixedDelayString = "${rd.trips.purge.interval:PT1H}", initialDelayString = "PT1M")
@@ -47,6 +53,44 @@ class TripConfiguration {
             int deleted = rides.purgeExpiredIdempotencyKeys();
             if (deleted > 0) {
                 log.info("Purged {} expired idempotency keys", deleted);
+            }
+        }
+
+        @Scheduled(fixedDelayString = "${rd.trips.purge.interval:PT1H}", initialDelayString = "PT2M")
+        void purgePublishedOutbox() {
+            int deleted = relay.purge(java.time.Duration.ofDays(7));
+            if (deleted > 0) {
+                log.info("Purged {} published outbox rows", deleted);
+            }
+        }
+
+        /** Safety net: trips stuck in SEARCHING longer than rd.trips.policy.max-search-time. */
+        @Scheduled(fixedDelayString = "${rd.trips.reconcile.interval:PT30S}", initialDelayString = "PT30S")
+        void reconcileStuckSearches() {
+            commands.closeStuckSearches();
+        }
+    }
+
+    /** Publishes the outbox continuously; one instance at a time (advisory lock inside the relay). */
+    @Configuration(proxyBeanMethods = false)
+    @EnableScheduling
+    @ConditionalOnProperty(name = "rd.outbox.relay.enabled", havingValue = "true", matchIfMissing = true)
+    static class OutboxPublishing {
+
+        private static final Logger log = LoggerFactory.getLogger(OutboxPublishing.class);
+
+        private final OutboxRelay relay;
+
+        OutboxPublishing(OutboxRelay relay) {
+            this.relay = relay;
+        }
+
+        @Scheduled(fixedDelayString = "${rd.outbox.relay.interval:100ms}")
+        void publish() {
+            try {
+                relay.drain();
+            } catch (RuntimeException e) {
+                log.warn("Outbox relay failed, retrying: {}", e.getMessage());
             }
         }
     }

@@ -69,6 +69,10 @@ public class AuthService {
 
     @Transactional
     public User signup(SignupCommand command) {
+        if (!command.role().isUserRole()) {
+            // Service roles (DISPATCHER) come only from client credentials, never from a signup form.
+            throw new ApiException(UserErrorCode.INVALID_ROLE, "Accounts can only be created as RIDER or DRIVER.");
+        }
         if ((command.role() == Role.DRIVER) != (command.vehicle() != null)) {
             throw new ApiException(UserErrorCode.INVALID_VEHICLE, command.role() == Role.DRIVER
                     ? "Drivers must register a vehicle (type and plate)."
