@@ -62,6 +62,18 @@ public final class HttpTestClient {
         return withBody("POST", path, body, bearerToken, headers);
     }
 
+    /** {@code application/x-www-form-urlencoded} POST (e.g. OAuth2 token requests). */
+    public Response postForm(String path, Map<String, String> form, Map<String, String> headers) {
+        String body = form.entrySet().stream()
+                .map(e -> java.net.URLEncoder.encode(e.getKey(), java.nio.charset.StandardCharsets.UTF_8) + "="
+                        + java.net.URLEncoder.encode(e.getValue(), java.nio.charset.StandardCharsets.UTF_8))
+                .collect(java.util.stream.Collectors.joining("&"));
+        HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(url(path)))
+                .header("Content-Type", "application/x-www-form-urlencoded")
+                .POST(HttpRequest.BodyPublishers.ofString(body));
+        return send(request, null, headers);
+    }
+
     public Response put(String path, @Nullable Object body, @Nullable String bearerToken) {
         return withBody("PUT", path, body, bearerToken, Map.of());
     }

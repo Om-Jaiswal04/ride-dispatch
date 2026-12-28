@@ -14,6 +14,9 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+import com.ridedispatch.common.domain.Role;
 import org.springframework.security.oauth2.jose.jws.SignatureAlgorithm;
 import org.springframework.security.oauth2.jwt.JwsHeader;
 import org.springframework.security.oauth2.jwt.JwtClaimsSet;
@@ -42,19 +45,33 @@ class NimbusAccessTokenIssuer implements AccessTokenIssuer {
 
     @Override
     public AccessToken issue(User user) {
+        JwtClaimsSet.Builder claims = baseClaims(user.id().toString(), List.of(user.role().name()));
+        if (user.vehicle() != null) {
+            claims.claim(RdClaims.VEHICLE_TYPE, user.vehicle().type().name());
+        }
+        return sign(claims);
+    }
+
+    @Override
+    public AccessToken issueForClient(UUID subject, String clientId, Set<Role> roles) {
+        return sign(baseClaims(subject.toString(), roles.stream().map(Role::name).sorted().toList())
+                .claim(RdClaims.CLIENT_ID, clientId));
+    }
+
+    private JwtClaimsSet.Builder baseClaims(String subject, List<String> roles) {
         Instant now = clock.instant();
-        JwtClaimsSet.Builder claims = JwtClaimsSet.builder()
+        return JwtClaimsSet.builder()
                 .issuer(jwtProperties.issuer())
                 .audience(List.of(jwtProperties.audience()))
-                .subject(user.id().toString())
+                .subject(subject)
                 .issuedAt(now)
                 .notBefore(now)
                 .expiresAt(now.plus(ttl))
                 .id(Ids.newId(clock).toString())
-                .claim(RdClaims.ROLES, List.of(user.role().name()));
-        if (user.vehicle() != null) {
-            claims.claim(RdClaims.VEHICLE_TYPE, user.vehicle().type().name());
-        }
+                .claim(RdClaims.ROLES, roles);
+    }
+
+    private AccessToken sign(JwtClaimsSet.Builder claims) {
         JwsHeader header = JwsHeader.with(SignatureAlgorithm.RS256).keyId(keyId).build();
         return new AccessToken(encoder.encode(JwtEncoderParameters.from(header, claims.build())).getTokenValue(), ttl);
     }

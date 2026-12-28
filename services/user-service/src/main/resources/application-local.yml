@@ -3,3 +3,8 @@ rd:
   auth:
     signing-key:
       ephemeral: true
+    # Local development only: plaintext ({noop}) secret. Real environments use {bcrypt}... from a secret store.
+    clients:
+      - id: dispatch-service
+        secret: "{noop}local-dispatch-secret"
+        roles: [DISPATCHER]

@@ -37,7 +37,10 @@ import tools.jackson.databind.JsonNode;
 @Testcontainers(disabledWithoutDocker = true)
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "rd.auth.signing-key.ephemeral=true",
-        "rd.auth.purge.enabled=false"})
+        "rd.auth.purge.enabled=false",
+        "rd.auth.clients[0].id=dispatch-service",
+        "rd.auth.clients[0].secret={noop}s3cret:with/specials",
+        "rd.auth.clients[0].roles=DISPATCHER"})
 @Import({PostgresContainerConfig.class, UserServiceIntegrationTest.ClockConfig.class})
 class UserServiceIntegrationTest {
 
@@ -344,6 +347,60 @@ class UserServiceIntegrationTest {
                 SELECT count(*) FROM refresh_tokens t JOIN users u ON u.id = t.user_id WHERE u.email = :e""")
                 .param("e", email).query(Long.class).single();
         assertThat(remaining).isZero();
+    }
+
+    // ---------------------------------------------------------------- service tokens (client credentials)
+
+    private static String basic(String id, String secret) {
+        String pair = java.net.URLEncoder.encode(id, java.nio.charset.StandardCharsets.UTF_8) + ":"
+                + java.net.URLEncoder.encode(secret, java.nio.charset.StandardCharsets.UTF_8);
+        return "Basic " + java.util.Base64.getEncoder().encodeToString(pair.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
+
+    @Test
+    void serviceClientsGetADispatcherTokenViaClientCredentials() {
+        Response r = http.postForm("/api/v1/auth/token", Map.of("grant_type", "client_credentials"),
+                Map.of("Authorization", basic("dispatch-service", "s3cret:with/specials")));
+
+        assertThat(r.status()).isEqualTo(200);
+        assertThat(r.header("Cache-Control")).isEqualTo("no-store");
+        assertThat(r.text("token_type")).isEqualTo("Bearer");
+        assertThat(r.body().has("refresh_token")).as("client credentials never get refresh tokens").isFalse();
+
+        NimbusJwtDecoder decoder = NimbusJwtDecoder.withJwkSetUri(http.url("/.well-known/jwks.json")).build();
+        decoder.setJwtValidator(RdJwtValidators.create("https://user-service.ride-dispatch.internal", "ride-dispatch"));
+        Jwt jwt = decoder.decode(r.text("access_token"));
+        assertThat(jwt.getClaimAsStringList("roles")).containsExactly("DISPATCHER");
+        assertThat(jwt.getClaimAsString("client_id")).isEqualTo("dispatch-service");
+        assertThat(UUID.fromString(jwt.getSubject())).as("stable per client").isEqualTo(
+                UUID.nameUUIDFromBytes("service-client:dispatch-service".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+    }
+
+    @Test
+    void clientSecretPostIsAcceptedToo() {
+        Response r = http.postForm("/api/v1/auth/token", Map.of("grant_type", "client_credentials",
+                "client_id", "dispatch-service", "client_secret", "s3cret:with/specials"), Map.of());
+        assertThat(r.status()).isEqualTo(200);
+    }
+
+    @Test
+    void badClientCredentialsAreRejectedPerRfc6749() {
+        Response wrongSecret = http.postForm("/api/v1/auth/token", Map.of("grant_type", "client_credentials"),
+                Map.of("Authorization", basic("dispatch-service", "nope")));
+        assertThat(wrongSecret.status()).isEqualTo(401);
+        assertThat(wrongSecret.text("error")).isEqualTo("invalid_client");
+        assertThat(wrongSecret.header("WWW-Authenticate")).startsWith("Basic");
+
+        Response unknown = http.postForm("/api/v1/auth/token", Map.of("grant_type", "client_credentials"),
+                Map.of("Authorization", basic("evil-service", "nope")));
+        assertThat(unknown.status()).isEqualTo(401);
+        assertThat(unknown.raw().body()).isEqualTo(wrongSecret.raw().body());
+
+        assertThat(http.postForm("/api/v1/auth/token", Map.of("grant_type", "client_credentials"), Map.of()).status()).isEqualTo(401);
+        Response password = http.postForm("/api/v1/auth/token", Map.of("grant_type", "password"),
+                Map.of("Authorization", basic("dispatch-service", "s3cret:with/specials")));
+        assertThat(password.status()).isEqualTo(400);
+        assertThat(password.text("error")).isEqualTo("unsupported_grant_type");
     }
 
     // ---------------------------------------------------------------- JWKS & ops endpoints
