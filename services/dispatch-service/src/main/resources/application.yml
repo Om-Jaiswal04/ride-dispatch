@@ -29,7 +29,7 @@ spring:
       concurrency: 3
 
 server:
-  port: ${PORT:8085}
+  port: ${PORT:8086}   # 8085 is Kafka UI (infra/docker-compose.yml)
   shutdown: graceful
 
 management:

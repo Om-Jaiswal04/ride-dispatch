@@ -46,6 +46,7 @@ public class DispatchService {
 
     private static final Logger log = LoggerFactory.getLogger(DispatchService.class);
     private static final int MAX_CANDIDATES = 200;
+    private static final int CONTENTION_ROUNDS = 5;
 
     private final SessionStore sessions;
     private final DriverStateRedis drivers;
@@ -63,6 +64,7 @@ public class DispatchService {
     private final Counter radiusExpansions;
     private final Counter noDriverFound;
     private final Counter assignConflicts;
+    private final Counter contentionRetries;
 
     public DispatchService(SessionStore sessions, DriverStateRedis drivers, TripCommands trips, Notifier notifier,
             DispatchProperties properties, Clock clock, MeterRegistry meters) {
@@ -84,6 +86,8 @@ public class DispatchService {
         this.noDriverFound = Counter.builder("dispatch.no.driver.found").register(meters);
         this.assignConflicts = Counter.builder("dispatch.assign.conflicts")
                 .description("Accepted offers that trip-service refused (trip cancelled or driver busy)").register(meters);
+        this.contentionRetries = Counter.builder("dispatch.contention.retries")
+                .description("Searches repeated because every candidate was reserved by another session meanwhile").register(meters);
     }
 
     private static Counter offers(MeterRegistry meters, String outcome) {
@@ -205,32 +209,47 @@ public class DispatchService {
             if (ring > s.ring()) {
                 radiusExpansions.increment();
             }
-            int limit = Math.min(MAX_CANDIDATES, properties.candidatesPerRing() + tried.size());
-            for (Nearby candidate : drivers.nearby(city, s.vehicleType(), s.pickup(), radii.get(ring), limit)) {
-                if (tried.contains(candidate.driverId())) {
-                    continue;
-                }
-                UUID offerId = Ids.newId(clock);
-                Instant expiresAt = now.plus(properties.offerTimeout());
-                if (drivers.reserve(city, candidate.driverId(), s.tripId(), offerId, expiresAt, freshCutoff(now), now)) {
-                    sessions.addTried(city, s.tripId(), candidate.driverId());
-                    DispatchSession offered = s.withRing(ring).offered(offerId, candidate.driverId());
-                    sessions.save(offered);
-                    sessions.scheduleAt(city, s.tripId(), expiresAt.plusSeconds(1));
-                    offersMade.increment();
-                    if (offered.offersMade() == 1) {
-                        timeToFirstOffer.record(nonNegative(Duration.between(s.requestedAt(), now)));
+            // Contention: in a burst many sessions race for the same nearest drivers. If every candidate was taken
+            // between our search and our reservation, search again — reserved drivers have left the index, so a fresh
+            // query returns the next-nearest free ones. Only a genuinely empty ring moves the search outward.
+            for (int round = 0; round < CONTENTION_ROUNDS; round++) {
+                int limit = Math.min(MAX_CANDIDATES, properties.candidatesPerRing() + tried.size());
+                List<Nearby> candidates = drivers.nearby(city, s.vehicleType(), s.pickup(), radii.get(ring), limit);
+                boolean sawUntried = false;
+                for (Nearby candidate : candidates) {
+                    if (tried.contains(candidate.driverId())) {
+                        continue;
                     }
-                    notifier.offer(candidate.driverId(), offerId, s.tripId(), s.pickup(), s.vehicleType(),
-                            candidate.distanceMeters(), expiresAt);
-                    return;
+                    sawUntried = true;
+                    UUID offerId = Ids.newId(clock);
+                    Instant expiresAt = now.plus(properties.offerTimeout());
+                    if (drivers.reserve(city, candidate.driverId(), s.tripId(), offerId, expiresAt, freshCutoff(now), now)) {
+                        offer(s.withRing(ring), candidate, offerId, expiresAt, now);
+                        return;
+                    }
                 }
+                if (!sawUntried) {
+                    break;   // nothing untried left in this ring
+                }
+                contentionRetries.increment();
             }
         }
         // Nobody reservable even in the widest ring: wait for drivers to free up or come online.
         sessions.save(s.withRing(radii.size() - 1).with(Status.SEARCHING, null, null));
         Instant retry = now.plus(properties.emptySearchRetry());
         sessions.scheduleAt(city, s.tripId(), retry.isBefore(s.deadline()) ? retry : s.deadline());
+    }
+
+    private void offer(DispatchSession s, Nearby candidate, UUID offerId, Instant expiresAt, Instant now) {
+        sessions.addTried(s.cityId(), s.tripId(), candidate.driverId());
+        DispatchSession offered = s.offered(offerId, candidate.driverId());
+        sessions.save(offered);
+        sessions.scheduleAt(s.cityId(), s.tripId(), expiresAt.plusSeconds(1));
+        offersMade.increment();
+        if (offered.offersMade() == 1) {
+            timeToFirstOffer.record(nonNegative(Duration.between(s.requestedAt(), now)));
+        }
+        notifier.offer(candidate.driverId(), offerId, s.tripId(), s.pickup(), s.vehicleType(), candidate.distanceMeters(), expiresAt);
     }
 
     private void giveUp(DispatchSession s, Instant now) {

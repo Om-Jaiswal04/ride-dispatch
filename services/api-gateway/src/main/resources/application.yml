@@ -60,7 +60,7 @@ rd:
     user-service-url: http://localhost:8081
     trip-service-url: http://localhost:8082
     location-service-url: http://localhost:8084
-    dispatch-service-url: http://localhost:8085
+    dispatch-service-url: http://localhost:8086
   security:
     jwt:
       jwk-set-uri: ${rd.services.user-service-url}/.well-known/jwks.json

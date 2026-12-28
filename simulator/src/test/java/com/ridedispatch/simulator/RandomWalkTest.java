@@ -35,6 +35,13 @@ class RandomWalkTest {
     }
 
     @Test
+    void riderAndDriverPhonesNeverCollide() {
+        for (int i = 0; i < 1000; i++) {
+            assertThat(RiderAccount.of(i).phone()).isNotEqualTo(DriverAccount.of(i).phone()).matches("^\\+[1-9][0-9]{7,14}$");
+        }
+    }
+
+    @Test
     void isDeterministicPerSeed() {
         RandomWalk a = new RandomWalk(7, AREA);
         RandomWalk b = new RandomWalk(7, AREA);

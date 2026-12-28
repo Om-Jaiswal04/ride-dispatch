@@ -59,12 +59,27 @@ public class SimulatorApplication implements CommandLineRunner {
             }
             log.info("Starting drivers over {}", properties.rampUp());
 
+            List<SimulatedRider> riders = setUpRiders(api, stats, threads);
+            if (!riders.isEmpty()) {
+                threads.submit(() -> {
+                    try {
+                        Thread.sleep(properties.rampUp().plus(properties.riderWarmup()).toMillis());
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        return;
+                    }
+                    log.info("Starting {} riders ({})", riders.size(), properties.riderMode());
+                    riders.forEach(threads::submit);
+                });
+            }
+
             Instant end = properties.duration().isZero() ? Instant.MAX : Instant.now().plus(properties.duration());
             while (Instant.now().isBefore(end)) {
                 Thread.sleep(Math.min(10_000, Math.max(1, Duration.between(Instant.now(), end).toMillis())));
                 log.info("stats: {}", stats.line());
             }
 
+            riders.forEach(SimulatedRider::stop);
             log.info("Stopping ({})", properties.goOfflineOnExit() ? "drivers go offline" : "abrupt: drivers just disappear");
             Semaphore permits = new Semaphore(properties.setupConcurrency());
             List<Future<?>> stops = new ArrayList<>();
@@ -82,8 +97,40 @@ public class SimulatorApplication implements CommandLineRunner {
                 stop.get();
             }
             log.info("final stats: {}", stats.line());
+            log.info("{}", stats.assignLatency());
             threads.shutdownNow();
         }
+    }
+
+    private List<SimulatedRider> setUpRiders(ApiClient api, Stats stats, ExecutorService threads) throws Exception {
+        Semaphore permits = new Semaphore(properties.setupConcurrency());
+        List<Future<SimulatedRider>> futures = new ArrayList<>();
+        for (int i = 0; i < properties.riders(); i++) {
+            RiderAccount account = RiderAccount.of(i);
+            futures.add(threads.submit(() -> {
+                permits.acquire();
+                try {
+                    Retry.withBackoff(properties.maxAttempts(), () -> api.ensureRiderAccount(account, properties.password()));
+                    ApiClient.Tokens tokens = Retry.withBackoff(properties.maxAttempts(), () -> api.login(account.email(), properties.password()));
+                    return new SimulatedRider(account, tokens, api, properties, stats);
+                } finally {
+                    permits.release();
+                }
+            }));
+        }
+        List<SimulatedRider> riders = new ArrayList<>();
+        for (Future<SimulatedRider> future : futures) {
+            try {
+                riders.add(future.get());
+            } catch (Exception e) {
+                stats.errors.incrementAndGet();
+                log.warn("Rider setup failed: {}", e.getMessage());
+            }
+        }
+        if (!riders.isEmpty()) {
+            log.info("Set up {} riders", riders.size());
+        }
+        return riders;
     }
 
     /** Sign up (if needed) and log in every driver, with bounded concurrency (bcrypt is deliberately slow). */

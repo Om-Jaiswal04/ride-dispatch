@@ -64,7 +64,7 @@ final class SimulatedDriver implements Runnable {
                 socket = wsClient.newWebSocketBuilder()
                         .header("Authorization", "Bearer " + tokens.accessToken())
                         .connectTimeout(Duration.ofSeconds(10))
-                        .buildAsync(properties.realtimeUrl(), new CloseListener(closed))
+                        .buildAsync(properties.realtimeUrl(), new DriverListener(closed, this::onServerMessage))
                         .get(15, TimeUnit.SECONDS);
                 stats.connected.incrementAndGet();
                 backoffMs = 500;
@@ -153,11 +153,69 @@ final class SimulatedDriver implements Runnable {
         }
     }
 
-    private record CloseListener(CompletableFuture<Integer> closed) implements WebSocket.Listener {
+    /** Pushed messages: answer OFFERs like a driver would — after a moment, usually accepting. */
+    private void onServerMessage(String text) {
+        if (!text.contains("\"type\":\"OFFER\"")) {
+            return;
+        }
+        int at = text.indexOf("\"offerId\":\"");
+        if (at < 0) {
+            return;
+        }
+        String offerId = text.substring(at + 11, text.indexOf('"', at + 11));
+        stats.offersReceived.incrementAndGet();
+        Thread.ofVirtual().start(() -> {
+            sleepQuietly(jitter.nextLong(Math.max(1, properties.maxAcceptDelay().toMillis())));
+            try {
+                if (jitter.nextDouble() < properties.acceptProbability()) {
+                    int status = Retry.withBackoff(properties.maxAttempts(), () -> transientAsException(api.acceptOffer(tokens, offerId)));
+                    if (status == 200 || status == 202) {
+                        stats.offersAccepted.incrementAndGet();
+                    } else {
+                        stats.acceptsTooLate.incrementAndGet();
+                    }
+                } else {
+                    api.declineOffer(tokens, offerId);
+                    stats.offersDeclined.incrementAndGet();
+                }
+            } catch (RuntimeException e) {
+                stats.errors.incrementAndGet();
+            }
+        });
+    }
+
+    private static int transientAsException(int status) {
+        if (Retry.isTransient(status)) {
+            throw new ApiClient.ApiException("offer answer", status, "");
+        }
+        return status;
+    }
+
+    private static final class DriverListener implements WebSocket.Listener {
+
+        private final CompletableFuture<Integer> closed;
+        private final java.util.function.Consumer<String> onMessage;
+        private final StringBuilder partial = new StringBuilder();
+
+        DriverListener(CompletableFuture<Integer> closed, java.util.function.Consumer<String> onMessage) {
+            this.closed = closed;
+            this.onMessage = onMessage;
+        }
 
         @Override
         public void onOpen(WebSocket webSocket) {
             webSocket.request(Long.MAX_VALUE);
+        }
+
+        @Override
+        public CompletionStage<?> onText(WebSocket webSocket, CharSequence data, boolean last) {
+            partial.append(data);
+            if (last) {
+                String message = partial.toString();
+                partial.setLength(0);
+                onMessage.accept(message);
+            }
+            return null;
         }
 
         @Override
