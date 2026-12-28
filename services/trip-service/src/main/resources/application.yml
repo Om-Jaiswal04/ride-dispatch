@@ -1,0 +1,55 @@
+spring:
+  application:
+    name: trip-service
+  threads:
+    virtual:
+      enabled: true
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/trips_db}
+    username: ${DB_USERNAME:trip_service}
+    password: ${DB_PASSWORD:trip_service}
+    hikari:
+      maximum-pool-size: 10
+
+server:
+  port: ${PORT:8082}
+  shutdown: graceful
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  metrics:
+    tags:
+      application: ${spring.application.name}
+
+rd:
+  security:
+    jwt:
+      jwk-set-uri: ${JWK_SET_URI:http://localhost:8081/.well-known/jwks.json}
+      public-paths:
+        - /.well-known/oauth-protected-resource
+        - /actuator/health/**
+        - /actuator/info
+        - /actuator/prometheus
+        - /error
+  trips:
+    policy:
+      min-trip-distance-meters: 300
+      road-distance-factor: 1.35
+      idempotency-key-ttl: 24h
+    # Service areas (bounding boxes must not overlap) and an interim fare card per vehicle type (Phase 5 moves
+    # pricing to pricing-service). Amounts are in the city's currency.
+    cities:
+      - id: blr
+        currency: INR
+        bounds: { min-lat: 12.80, min-lng: 77.40, max-lat: 13.20, max-lng: 77.85 }
+        fare-cards:
+          ECONOMY: { base: 40.00, per-km: 12.00, minimum: 60.00 }
+          PREMIUM: { base: 80.00, per-km: 20.00, minimum: 120.00 }
+          XL:      { base: 100.00, per-km: 25.00, minimum: 150.00 }

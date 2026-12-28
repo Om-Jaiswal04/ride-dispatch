@@ -11,6 +11,7 @@ dependencies {
     api(libs.testcontainers.junit.jupiter)
     api(libs.testcontainers.postgresql)
     api(libs.testcontainers.kafka)
+    api(libs.jackson.databind)
 
     testImplementation(project(":platform:common-events"))
     // Real clients for the container smoke test (runs only where Docker is available).

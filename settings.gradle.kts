@@ -23,4 +23,5 @@ include(
     "platform:common-security",
     "platform:common-test",
     "services:user-service",
+    "services:trip-service",
 )

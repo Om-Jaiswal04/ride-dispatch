@@ -1,0 +1,23 @@
+plugins {
+    id("rd.spring-boot-service")
+}
+
+description = "Trip lifecycle: the trip state machine and source of truth for every ride."
+
+dependencies {
+    implementation(project(":platform:common-domain"))
+    implementation(project(":platform:common-web"))
+    implementation(project(":platform:common-security"))
+
+    implementation(libs.spring.boot.starter.jdbc)
+    implementation(libs.spring.boot.starter.flyway)
+    implementation(libs.spring.boot.starter.actuator)
+    implementation(libs.flyway.database.postgresql)
+    implementation(libs.postgresql)
+    runtimeOnly(libs.micrometer.registry.prometheus)
+
+    testImplementation(project(":platform:common-test"))
+    testImplementation(testFixtures(project(":platform:common-security")))
+    testImplementation(libs.archunit.junit5)
+    testImplementation(libs.jqwik)
+}
