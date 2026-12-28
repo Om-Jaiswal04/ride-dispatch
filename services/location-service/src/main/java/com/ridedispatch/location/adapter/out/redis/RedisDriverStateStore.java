@@ -51,6 +51,11 @@ class RedisDriverStateStore implements DriverStateStore {
     }
 
     @Override
+    public List<DriverState> cityDrivers(String cityId, int limit) {
+        return driverState.cityDrivers(cityId, limit);
+    }
+
+    @Override
     public LocationUpdate updateLocation(String cityId, UUID driverId, GeoPoint position, Instant receivedAt, boolean inServiceArea) {
         DriverStateRedis.LocationUpdate update = driverState.updateLocation(cityId, driverId, position, receivedAt, inServiceArea);
         UpdateResult result = switch (update.result()) {

@@ -40,7 +40,11 @@ import tools.jackson.databind.JsonNode;
         "rd.auth.purge.enabled=false",
         "rd.auth.clients[0].id=dispatch-service",
         "rd.auth.clients[0].secret={noop}s3cret:with/specials",
-        "rd.auth.clients[0].roles=DISPATCHER"})
+        "rd.auth.clients[0].roles=DISPATCHER",
+        "rd.auth.bootstrap-operator.name=Ops Test",
+        "rd.auth.bootstrap-operator.email=ops@ride-dispatch.test",
+        "rd.auth.bootstrap-operator.phone=+919000000009",
+        "rd.auth.bootstrap-operator.password=ops-test-password"})
 @Import({PostgresContainerConfig.class, UserServiceIntegrationTest.ClockConfig.class})
 class UserServiceIntegrationTest {
 
@@ -168,6 +172,32 @@ class UserServiceIntegrationTest {
                 "phone", uniquePhone(), "password", "correct-horse-battery"), null);
         assertThat(r.status()).isEqualTo(400);
         assertThat(r.text("code")).isEqualTo("INVALID_ROLE");
+    }
+
+    @Test
+    void operatorsCannotSignUpButTheBootstrappedOperatorCanLogIn() {
+        Response signup = http.post("/api/v1/auth/signup", Map.of("role", "OPERATOR", "name", "Mallory", "email", uniqueEmail(),
+                "phone", uniquePhone(), "password", "correct-horse-battery"), null);
+        assertThat(signup.status()).isEqualTo(400);
+        assertThat(signup.text("code")).isEqualTo("INVALID_ROLE");
+
+        Response login = login("ops@ride-dispatch.test", "ops-test-password");
+        assertThat(login.status()).isEqualTo(200);
+        NimbusJwtDecoder decoder = NimbusJwtDecoder.withJwkSetUri(http.url("/.well-known/jwks.json")).build();
+        decoder.setJwtValidator(RdJwtValidators.create("https://user-service.ride-dispatch.internal", "ride-dispatch"));
+        Jwt jwt = decoder.decode(login.text("access_token"));
+        assertThat(jwt.getClaimAsStringList("roles")).containsExactly("OPERATOR");
+        assertThat(jwt.hasClaim("vehicle_type")).isFalse();
+
+        assertThat(authService.ensureOperator("Ops Test", "ops@ride-dispatch.test", "+919000000009", "another-password"))
+                .as("idempotent: an existing account is left alone").isFalse();
+        assertThat(login("ops@ride-dispatch.test", "ops-test-password").status()).isEqualTo(200);
+        String riderEmail = uniqueEmail();
+        http.post("/api/v1/auth/signup", Map.of("role", "RIDER", "name", "Riya", "email", riderEmail, "phone", uniquePhone(),
+                "password", "correct-horse-battery"), null);
+        assertThat(authService.ensureOperator("Ops", riderEmail, uniquePhone(), "ops-test-password"))
+                .as("never promotes an existing rider").isFalse();
+        assertThat(jdbc.sql("SELECT role FROM users WHERE email = ?").param(riderEmail).query(String.class).single()).isEqualTo("RIDER");
     }
 
     @Test

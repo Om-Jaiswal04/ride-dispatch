@@ -83,6 +83,32 @@ class LocationServiceTest {
     }
 
     @Test
+    void opsSnapshotsCountDriversByStatusAndAreSharedForASecond() {
+        store.cityDrivers = List.of(
+                driverState(DriverStatus.AVAILABLE), driverState(DriverStatus.AVAILABLE), driverState(DriverStatus.ON_TRIP));
+
+        LocationService.OpsSnapshot first = service.opsSnapshot("blr");
+        assertThat(first.drivers()).hasSize(3);
+        assertThat(first.counts()).containsEntry(DriverStatus.AVAILABLE, 2L).containsEntry(DriverStatus.ON_TRIP, 1L)
+                .containsEntry(DriverStatus.OFFERED, 0L).containsEntry(DriverStatus.STALE, 0L);
+        assertThat(first.truncated()).isFalse();
+
+        clock.advance(Duration.ofMillis(900));
+        assertThat(service.opsSnapshot("blr")).as("cached").isSameAs(first);
+        assertThat(store.cityScans).isEqualTo(1);
+        clock.advance(Duration.ofMillis(100));
+        assertThat(service.opsSnapshot("blr")).isNotSameAs(first);
+        assertThat(store.cityScans).isEqualTo(2);
+
+        assertThatThrownBy(() -> service.opsSnapshot("pune")).extracting(e -> ((ApiException) e).errorCode())
+                .isEqualTo(LocationErrorCode.UNKNOWN_CITY);
+    }
+
+    private static DriverState driverState(DriverStatus status) {
+        return new DriverState("blr", UUID.randomUUID(), status, VehicleType.ECONOMY, MG_ROAD, NOW, NOW, null, null, null);
+    }
+
+    @Test
     void goingOnlineRequiresVehicleLocationAndServiceArea() {
         UUID driver = UUID.randomUUID();
         assertThatThrownBy(() -> service.goOnline(driver, null, MG_ROAD)).isInstanceOf(ApiException.class)
@@ -117,6 +143,8 @@ class LocationServiceTest {
         final Map<UUID, Update> updates = new HashMap<>();
         final Map<UUID, UUID[]> riders = new HashMap<>();   // driver -> {trip, rider} while on a trip
         List<GeoPoint> nearbyResult = List.of();
+        List<DriverState> cityDrivers = List.of();
+        int cityScans;
         int shiftLookups;
 
         @Override public void goOnline(String c, UUID d, VehicleType t, GeoPoint p, Instant at, Duration s) { shifts.put(d, c); }
@@ -131,7 +159,11 @@ class LocationServiceTest {
             return r;
         }
         @Override public Optional<DriverState> state(String c, UUID d) {
-            return Optional.of(new DriverState(c, DriverStatus.AVAILABLE, VehicleType.ECONOMY, MG_ROAD, NOW, NOW, null, null, null));
+            return Optional.of(new DriverState(c, d, DriverStatus.AVAILABLE, VehicleType.ECONOMY, MG_ROAD, NOW, NOW, null, null, null));
+        }
+        @Override public List<DriverState> cityDrivers(String c, int limit) {
+            cityScans++;
+            return cityDrivers.stream().limit(limit).toList();
         }
         @Override public LocationUpdate updateLocation(String c, UUID d, GeoPoint p, Instant at, boolean inArea) {
             updates.put(d, new Update(p, inArea));

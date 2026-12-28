@@ -8,3 +8,9 @@ rd:
       - id: dispatch-service
         secret: "{noop}local-dispatch-secret"
         roles: [DISPATCHER]
+    # Local development only: the operator who signs in to the live map at http://localhost:8080/ops/map.html.
+    bootstrap-operator:
+      name: Ops Local
+      email: ops@ride-dispatch.local
+      phone: "+919000000001"
+      password: ops-local-password

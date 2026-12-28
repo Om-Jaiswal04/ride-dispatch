@@ -38,6 +38,9 @@ public interface DriverStateStore {
 
     Optional<DriverState> state(String cityId, UUID driverId);
 
+    /** Every on-shift driver of a city, any status, up to {@code limit} (operations views only). */
+    List<DriverState> cityDrivers(String cityId, int limit);
+
     LocationUpdate updateLocation(String cityId, UUID driverId, GeoPoint position, Instant receivedAt, boolean inServiceArea);
 
     /** Drivers whose last ping is at or before {@code cutoff}, oldest first. */

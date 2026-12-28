@@ -18,6 +18,11 @@ public final class DriverKeys {
         return "drv:{" + city + "}:" + driverId;
     }
 
+    /** SCAN pattern for every driver hash of a city. */
+    static String driverPattern(String city) {
+        return "drv:{" + city + "}:*";
+    }
+
     public static String seen(String city) {
         return "seen:{" + city + "}";
     }

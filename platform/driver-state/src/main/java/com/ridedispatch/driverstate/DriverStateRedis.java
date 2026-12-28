@@ -3,6 +3,7 @@ package com.ridedispatch.driverstate;
 import com.ridedispatch.common.domain.GeoPoint;
 import com.ridedispatch.common.domain.VehicleType;
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -20,6 +21,9 @@ import org.springframework.data.geo.Distance;
 import org.springframework.data.geo.GeoResults;
 import org.springframework.data.geo.Point;
 import org.springframework.data.redis.connection.RedisGeoCommands;
+import org.springframework.data.redis.core.Cursor;
+import org.springframework.data.redis.core.RedisCallback;
+import org.springframework.data.redis.core.ScanOptions;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.data.redis.domain.geo.GeoReference;
@@ -135,11 +139,44 @@ public class DriverStateRedis {
 
     public Optional<DriverState> state(String city, UUID driverId) {
         Map<Object, Object> h = redis.opsForHash().entries(DriverKeys.driver(city, driverId));
-        if (h.isEmpty()) {
-            return Optional.empty();
+        return h.isEmpty() ? Optional.empty() : Optional.of(toState(city, driverId, h));
+    }
+
+    /**
+     * Every on-shift driver of a city (any status), up to {@code limit}: one SCAN over the city's driver keys, then
+     * HGETALL pipelined in batches. For operations views, not for the dispatch hot path. A key that disappears
+     * between the SCAN and the read (driver went offline) is skipped.
+     */
+    public List<DriverState> cityDrivers(String city, int limit) {
+        List<String> keys = new ArrayList<>();
+        try (Cursor<String> cursor = redis.scan(ScanOptions.scanOptions().match(DriverKeys.driverPattern(city)).count(1_000).build())) {
+            while (cursor.hasNext() && keys.size() < limit) {
+                keys.add(cursor.next());
+            }
         }
-        return Optional.of(new DriverState(
+        List<DriverState> drivers = new ArrayList<>(keys.size());
+        for (int from = 0; from < keys.size(); from += 500) {
+            List<String> batch = keys.subList(from, Math.min(from + 500, keys.size()));
+            List<Object> hashes = redis.executePipelined((RedisCallback<Object>) connection -> {
+                for (String key : batch) {
+                    connection.hashCommands().hGetAll(key.getBytes(StandardCharsets.UTF_8));
+                }
+                return null;
+            });
+            for (int i = 0; i < batch.size(); i++) {
+                if (hashes.get(i) instanceof Map<?, ?> h && !h.isEmpty()) {
+                    String key = batch.get(i);
+                    drivers.add(toState(city, UUID.fromString(key.substring(key.lastIndexOf(':') + 1)), h));
+                }
+            }
+        }
+        return drivers;
+    }
+
+    private static DriverState toState(String city, UUID driverId, Map<?, ?> h) {
+        return new DriverState(
                 city,
+                driverId,
                 DriverStatus.valueOf((String) h.get("status")),
                 VehicleType.valueOf((String) h.get("vt")),
                 GeoPoint.of(Double.parseDouble((String) h.get("lat")), Double.parseDouble((String) h.get("lng"))),
@@ -147,7 +184,7 @@ public class DriverStateRedis {
                 Instant.ofEpochMilli(Long.parseLong((String) h.get("since"))),
                 uuidOrNull(h.get("offerId")),
                 uuidOrNull(h.get("tripId")),
-                uuidOrNull(h.get("riderId"))));
+                uuidOrNull(h.get("riderId")));
     }
 
     public LocationUpdate updateLocation(String city, UUID driverId, GeoPoint position, Instant receivedAt, boolean inServiceArea) {

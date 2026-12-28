@@ -18,6 +18,7 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  * @param sessionMaxLifetime absolute cap per login, however often the client refreshes
  * @param signingKey         RS256 private key (PKCS#8 PEM) or an ephemeral dev key
  * @param clients            service clients allowed to use the OAuth2 client-credentials grant
+ * @param bootstrapOperator  an operator account to provision at startup if absent (local development and demos)
  */
 @ConfigurationProperties("rd.auth")
 public record AuthProperties(
@@ -25,7 +26,8 @@ public record AuthProperties(
         @DefaultValue("7d") Duration refreshTokenTtl,
         @DefaultValue("30d") Duration sessionMaxLifetime,
         @DefaultValue SigningKey signingKey,
-        @DefaultValue List<ServiceClient> clients) {
+        @DefaultValue List<ServiceClient> clients,
+        @Nullable BootstrapOperator bootstrapOperator) {
 
     public AuthProperties {
         for (ServiceClient client : clients) {
@@ -36,6 +38,21 @@ public record AuthProperties(
                 throw new IllegalStateException("service client " + client.id()
                         + " secret must be encoded with an algorithm prefix, e.g. {bcrypt}...");
             }
+        }
+    }
+
+    /** Credentials of the operator account provisioned at startup; the password is hashed before it is stored. */
+    public record BootstrapOperator(String name, String email, String phone, String password) {
+
+        public BootstrapOperator {
+            if (password == null || password.length() < 10) {
+                throw new IllegalStateException("bootstrap operator password must have at least 10 characters");
+            }
+        }
+
+        @Override
+        public String toString() {
+            return "BootstrapOperator[email=" + email + "]";
         }
     }
 

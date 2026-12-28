@@ -256,6 +256,30 @@ class DriverOffersRedisTest {
     }
 
     @Test
+    void cityDriversListsEveryOnShiftDriverOfThatCityWhateverTheirStatus() {
+        UUID offered = UUID.randomUUID();
+        store.goOnline(CITY, offered, VehicleType.XL, MG_ROAD, t0, Duration.ofHours(12));
+        reserve(offered, offer);                                    // also creates offer:{blr}:... keys
+        store.confirmOnTrip(CITY, driver, trip, rider);
+        UUID elsewhere = UUID.randomUUID();
+        store.goOnline("hyd", elsewhere, VehicleType.ECONOMY, GeoPoint.of(17.385, 78.4867), t0, Duration.ofHours(12));
+        for (int i = 0; i < 1_200; i++) {                            // more than one SCAN page and one pipeline batch
+            store.goOnline(CITY, UUID.randomUUID(), VehicleType.ECONOMY, MG_ROAD, t0, Duration.ofHours(12));
+        }
+
+        List<DriverState> all = store.cityDrivers(CITY, 10_000);
+
+        assertThat(all).hasSize(1_202).allSatisfy(d -> assertThat(d.cityId()).isEqualTo(CITY));
+        assertThat(all).filteredOn(d -> d.status() == DriverStatus.OFFERED).singleElement()
+                .satisfies(d -> assertThat(d.vehicleType()).isEqualTo(VehicleType.XL));
+        assertThat(all).filteredOn(d -> d.status() == DriverStatus.ON_TRIP).singleElement()
+                .satisfies(d -> assertThat(d.tripId()).isEqualTo(trip));
+        assertThat(store.cityDrivers(CITY, 100)).as("bounded").hasSize(100);
+        assertThat(store.cityDrivers("hyd", 10)).hasSize(1);
+        assertThat(store.cityDrivers("pune", 10)).isEmpty();
+    }
+
+    @Test
     void releaseOnlyAppliesToTheDriversOwnTrip() {
         store.confirmOnTrip(CITY, driver, trip, rider);
 

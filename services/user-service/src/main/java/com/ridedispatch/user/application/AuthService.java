@@ -69,8 +69,9 @@ public class AuthService {
 
     @Transactional
     public User signup(SignupCommand command) {
-        if (!command.role().isUserRole()) {
-            // Service roles (DISPATCHER) come only from client credentials, never from a signup form.
+        if (!command.role().isSelfSignup()) {
+            // Service roles (DISPATCHER) come only from client credentials and OPERATOR accounts are provisioned
+            // (ensureOperator), never created from a signup form.
             throw new ApiException(UserErrorCode.INVALID_ROLE, "Accounts can only be created as RIDER or DRIVER.");
         }
         if ((command.role() == Role.DRIVER) != (command.vehicle() != null)) {
@@ -100,6 +101,33 @@ public class AuthService {
         }
         log.info("Signed up {}", user);
         return user;
+    }
+
+    /**
+     * Provisions an operator account if none exists with that email. Idempotent and safe when several instances
+     * start at once (the unique index decides). An existing account is never modified, whatever its role.
+     *
+     * @return whether an account was created
+     */
+    @Transactional
+    public boolean ensureOperator(String name, String email, String phone, String password) {
+        Email address = new Email(email);
+        Optional<User> existing = users.findByEmail(address);
+        if (existing.isPresent()) {
+            if (existing.get().role() != Role.OPERATOR) {
+                log.warn("Operator bootstrap skipped: {} belongs to a {} account", address, existing.get().role());
+            }
+            return false;
+        }
+        User operator = new User(Ids.newId(clock), Role.OPERATOR, name, address, new PhoneNumber(phone),
+                passwordHasher.hash(password), clock.instant(), null);
+        try {
+            users.insert(operator);
+        } catch (DuplicateUserException e) {
+            return false;   // another instance won the race
+        }
+        log.info("Provisioned operator account {}", operator);
+        return true;
     }
 
     @Transactional

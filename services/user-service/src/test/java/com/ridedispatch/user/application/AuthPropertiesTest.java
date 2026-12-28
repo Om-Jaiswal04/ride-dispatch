@@ -13,13 +13,15 @@ class AuthPropertiesTest {
 
     private static AuthProperties with(AuthProperties.ServiceClient client) {
         return new AuthProperties(Duration.ofMinutes(15), Duration.ofDays(7), Duration.ofDays(30),
-                new AuthProperties.SigningKey(null, true), List.of(client));
+                new AuthProperties.SigningKey(null, true), List.of(client), null);
     }
 
     @Test
     void serviceClientsMayOnlyHoldServiceRoles() {
         assertThatIllegalStateException().isThrownBy(() -> with(new AuthProperties.ServiceClient("x", "{noop}s", Set.of(Role.RIDER))));
         assertThatIllegalStateException().isThrownBy(() -> with(new AuthProperties.ServiceClient("x", "{noop}s", Set.of())));
+        assertThatIllegalStateException().as("operators are people")
+                .isThrownBy(() -> with(new AuthProperties.ServiceClient("x", "{noop}s", Set.of(Role.OPERATOR))));
         assertThatNoException().isThrownBy(() -> with(new AuthProperties.ServiceClient("x", "{noop}s", Set.of(Role.DISPATCHER))));
     }
 

@@ -7,6 +7,7 @@ import com.ridedispatch.common.web.error.ApiException;
 import com.ridedispatch.location.domain.CityArea;
 import com.ridedispatch.driverstate.DriverState;
 import com.ridedispatch.driverstate.DriverStateRedis;
+import com.ridedispatch.driverstate.DriverStatus;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
@@ -14,11 +15,13 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Collection;
+import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Service;
 
@@ -176,6 +179,47 @@ public class LocationService {
         List<GeoPoint> cars = store.nearby(city.get().id(), vehicleType, center, radius, Math.min(limit, MAX_NEARBY))
                 .stream().map(LocationService::roundForPrivacy).toList();
         return new NearbyCars(city.get().id(), cars);
+    }
+
+    // ------------------------------------------------------------------ operations
+
+    /**
+     * Every on-shift driver of a city with exact positions, for the operations map.
+     *
+     * @param truncated more than {@link #MAX_OPS_DRIVERS} drivers are on shift; only that many are listed
+     */
+    public record OpsSnapshot(String cityId, Instant generatedAt, Map<DriverStatus, Long> counts, List<DriverState> drivers,
+            boolean truncated) {
+    }
+
+    public static final int MAX_OPS_DRIVERS = 20_000;
+    /** Snapshots are shared for this long, so any number of operators polling costs one scan per city per TTL. */
+    static final Duration OPS_SNAPSHOT_TTL = Duration.ofSeconds(1);
+
+    private final Map<String, OpsSnapshot> opsSnapshots = new ConcurrentHashMap<>();
+
+    public OpsSnapshot opsSnapshot(String cityId) {
+        if (city(cityId).isEmpty()) {
+            throw new ApiException(LocationErrorCode.UNKNOWN_CITY, "No service area is called '" + cityId + "'.");
+        }
+        Instant now = clock.instant();
+        OpsSnapshot cached = opsSnapshots.get(cityId);
+        if (cached != null && !now.isBefore(cached.generatedAt()) && now.isBefore(cached.generatedAt().plus(OPS_SNAPSHOT_TTL))) {
+            return cached;
+        }
+        List<DriverState> drivers = store.cityDrivers(cityId, MAX_OPS_DRIVERS + 1);
+        boolean truncated = drivers.size() > MAX_OPS_DRIVERS;
+        if (truncated) {
+            drivers = drivers.subList(0, MAX_OPS_DRIVERS);
+        }
+        Map<DriverStatus, Long> counts = new EnumMap<>(DriverStatus.class);
+        for (DriverStatus status : DriverStatus.values()) {
+            counts.put(status, 0L);
+        }
+        drivers.forEach(d -> counts.merge(d.status(), 1L, Long::sum));
+        OpsSnapshot snapshot = new OpsSnapshot(cityId, now, Map.copyOf(counts), List.copyOf(drivers), truncated);
+        opsSnapshots.put(cityId, snapshot);
+        return snapshot;
     }
 
     // ------------------------------------------------------------------ helpers

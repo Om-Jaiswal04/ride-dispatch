@@ -8,10 +8,17 @@ public enum Role {
     RIDER,
     DRIVER,
     /** Service role for dispatch-service (OAuth2 client credentials); never assignable to a user account. */
-    DISPATCHER;
+    DISPATCHER,
+    /** Operations staff (live map, support). A person's account, but never self-service: provisioned by the platform. */
+    OPERATOR;
 
-    /** Roles a person can sign up with. */
+    /** Roles held by a person's account (as opposed to a service client). */
     public boolean isUserRole() {
+        return this == RIDER || this == DRIVER || this == OPERATOR;
+    }
+
+    /** Roles anyone may sign up with. */
+    public boolean isSelfSignup() {
         return this == RIDER || this == DRIVER;
     }
 }

@@ -172,6 +172,21 @@ class ApiGatewayIntegrationTest {
     }
 
     @Test
+    void theOpsMapIsAPublicStaticPageButItsDataNeedsAToken() {
+        Response page = http.get("/ops/map.html", null);
+        assertThat(page.status()).isEqualTo(200);
+        assertThat(page.header("Content-Type")).startsWith("text/html");
+        assertThat(page.raw().body()).contains("leaflet@1.9.4/dist/leaflet.js").contains("integrity=\"sha256-");
+        assertThat(http.get("/ops/map.js", null).status()).isEqualTo(200);
+        assertThat(http.get("/ops/map.css", null).status()).isEqualTo(200);
+
+        assertThat(http.get("/api/v1/ops/drivers?city=blr", null).status()).isEqualTo(401);
+        Response data = http.get("/api/v1/ops/drivers?city=blr", TOKENS.token(UUID.randomUUID(), "OPERATOR"));
+        assertThat(data.text("backend")).isEqualTo("location-service");
+        assertThat(LOCATION_SERVICE.received().getLast().path()).isEqualTo("/api/v1/ops/drivers");
+    }
+
+    @Test
     void operationalEndpointsArePublic() {
         assertThat(http.get("/actuator/health", null).status()).isEqualTo(200);
     }

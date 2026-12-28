@@ -265,6 +265,37 @@ class LocationServiceIntegrationTest {
         assertThat(message.path("at").asString()).isEqualTo(at.toString());
     }
 
+    // ------------------------------------------------------------------ operations
+
+    @Test
+    void operatorsSeeEveryOnShiftDriverWithExactPositions() {
+        setAvailability(driverToken, Map.of("status", "AVAILABLE", "location", Map.of("lat", 12.975649, "lng", 77.606651)));
+        String operator = TOKENS.token(UUID.randomUUID(), "OPERATOR");
+        clock.advance(Duration.ofSeconds(2));   // past any snapshot cached by an earlier test
+
+        Response r = http.get("/api/v1/ops/drivers?city=blr", operator);
+
+        assertThat(r.status()).isEqualTo(200);
+        assertThat(r.text("cityId")).isEqualTo("blr");
+        JsonNode mine = null;
+        for (JsonNode d : r.body().path("drivers")) {
+            if (d.path("id").asString().equals(driver.toString())) {
+                mine = d;
+            }
+        }
+        assertThat(mine).as("listed").isNotNull();
+        assertThat(mine.path("status").asString()).isEqualTo("AVAILABLE");
+        assertThat(mine.path("vehicleType").asString()).isEqualTo("ECONOMY");
+        assertThat(mine.path("lat").asDouble()).as("not rounded").isEqualTo(12.975649);
+        assertThat(r.body().path("counts").path("AVAILABLE").asLong()).isGreaterThanOrEqualTo(1);
+        assertThat(r.body().path("truncated").asBoolean()).isFalse();
+
+        assertThat(http.get("/api/v1/ops/drivers?city=blr", riderToken).status()).isEqualTo(403);
+        assertThat(http.get("/api/v1/ops/drivers?city=blr", driverToken).status()).isEqualTo(403);
+        assertThat(http.get("/api/v1/ops/drivers?city=pune", operator).text("code")).isEqualTo("UNKNOWN_CITY");
+        assertThat(http.get("/api/v1/ops/drivers?city=BLR*", operator).status()).isEqualTo(400);
+    }
+
     // ------------------------------------------------------------------ stale sweeping
 
     @Test
