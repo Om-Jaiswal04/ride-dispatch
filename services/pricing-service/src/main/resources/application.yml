@@ -25,10 +25,11 @@ spring:
         delivery.timeout.ms: 5000
     streams:
       application-id: pricing-surge
-      state-dir: ${KAFKA_STREAMS_STATE_DIR:${java.io.tmpdir}/ride-dispatch/pricing-surge}
+      # Not under the OS temp dir (it may be cleaned while running); in containers, mount a volume here.
+      state-dir: ${KAFKA_STREAMS_STATE_DIR:${user.home}/.ride-dispatch/kafka-streams}
       properties:
         # Malformed input is already filtered in the topology; this covers bytes that are not even strings.
-        default.deserialization.exception.handler: org.apache.kafka.streams.errors.LogAndContinueExceptionHandler
+        deserialization.exception.handler: org.apache.kafka.streams.errors.LogAndContinueExceptionHandler
         commit.interval.ms: 1000
 
 server:
@@ -71,7 +72,7 @@ rd:
       interval: 15s
       sensitivity: 0.5      # multiplier rises 0.5 per unit of demand/supply ratio above the threshold
       threshold: 1.0        # requests per available driver over the window before surge starts
-      min-demand: 3
+      min-demand: 5         # fewer requests in a cell per window is noise (run 2: 3 in a 5-min window made a quiet cell surge)
       alpha: 0.5            # EMA weight of the newest value
       spill: 0.5            # neighbours get half of a hotspot's excess
       supply-stale-after: 90s

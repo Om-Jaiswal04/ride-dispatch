@@ -23,6 +23,7 @@ Gradle 9.9 · Testcontainers 2 · Docker Compose → Kubernetes
 | 2 — Location pipeline | realtime-gateway, location-service, simulator, Grafana dashboard | ✅ Complete — 5,000 drivers, ingest p99 9.5 ms ([benchmarks](docs/BENCHMARKS.md)) |
 | 3 — Dispatch core | dispatch-service, transactional outbox, atomic driver reservation, offers, service identity | ✅ Complete — 1,000 riders × 300 drivers, 0 double assignments ([benchmarks](docs/BENCHMARKS.md)) |
 | 4 — Trip lifecycle | arrive / start code / complete, fees, re-dispatch, rider push, live ops map | ✅ Complete — 300 full trips, driver position to rider in 13 ms p50 ([benchmarks](docs/BENCHMARKS.md)) |
+| 5 — Pricing & surge | pricing-service, HMAC-signed quotes, Kafka Streams surge over H3 cells | ✅ Complete — rush-hour surge rises and decays; tampered quotes rejected ([benchmarks](docs/BENCHMARKS.md)) |
 
 See the [roadmap](docs/PLAN.md#16-phased-roadmap) and [implementation notes](docs/PLAN.md#162-implementation-log).
 
@@ -62,6 +63,7 @@ Each in its own terminal (`bootRun` uses the `local` profile: ephemeral signing 
 ```bash
 ./gradlew :services:user-service:bootRun    # :8081
 ./gradlew :services:trip-service:bootRun    # :8082
+./gradlew :services:pricing-service:bootRun # :8087  (quotes + surge; rides are requested with a quote)
 ./gradlew :services:api-gateway:bootRun     # :8080  <- clients talk to this one
 
 ./gradlew :services:location-service:bootRun   # :8084
@@ -84,7 +86,9 @@ over the WebSocket and answer pushed offers (accept with probability `accept-pro
 ride is driven end to end: to the pickup, `arrived`, `start` with the code the simulated rider shares in-process,
 to the drop-off, `complete`. A few drivers hand rides back, type a wrong code first or (when no code comes) cancel as
 a no-show; a few riders cancel. Add riders with `--rd.simulator.riders=1000 --rd.simulator.rider-mode=BURST` (all at
-once) or `STEADY` (repeat with random gaps). At the end, riders stop requesting and in-flight rides get
+once) or `STEADY` (repeat with random gaps). `--rd.simulator.rush-hour.share=0.5 --rd.simulator.rush-hour.from=2m
+--rd.simulator.rush-hour.until=6m` concentrates half the demand on one spot for a while; a probe quotes there every
+15 s and logs the surge multiplier. At the end, riders stop requesting and in-flight rides get
 `drain-timeout` (3 min) to finish.
 After a run, `scripts/check_dispatch_consistency.py` cross-checks trips_db against Redis. `--rd.simulator.ramp-up=0s` starts them all at once (reconnect-storm test);
 `--rd.simulator.go-offline-on-exit=false` makes them vanish abruptly (stale-detection test).
@@ -97,16 +101,19 @@ curl -s -X POST $GW/api/v1/auth/signup -H 'Content-Type: application/json' \
   -d '{"role":"RIDER","name":"Asha","email":"asha@example.com","phone":"+919812345678","password":"correct-horse-battery"}'
 TOKEN=$(curl -s -X POST $GW/api/v1/auth/login -H 'Content-Type: application/json' \
   -d '{"email":"asha@example.com","password":"correct-horse-battery"}' | python3 -c 'import sys,json;print(json.load(sys.stdin)["access_token"])')
+QUOTE=$(curl -s -X POST $GW/api/v1/quotes -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"pickup":{"lat":12.9756,"lng":77.6066},"dropoff":{"lat":12.9352,"lng":77.6245},"vehicleType":"ECONOMY"}' \
+  | python3 -c 'import sys,json;print(json.load(sys.stdin)["quote"])')
 curl -s -X POST $GW/api/v1/rides -H "Authorization: Bearer $TOKEN" -H 'Idempotency-Key: my-first-ride-001' \
-  -H 'Content-Type: application/json' \
-  -d '{"pickup":{"lat":12.9756,"lng":77.6066},"dropoff":{"lat":12.9352,"lng":77.6245},"vehicleType":"ECONOMY"}'
+  -H 'Content-Type: application/json' -d "{\"quote\":\"$QUOTE\"}"
 ```
 
 | API | Endpoints |
 |---|---|
 | Auth (public) | `POST /api/v1/auth/signup`, `/login`, `/refresh`, `/logout`; `GET /.well-known/jwks.json` |
 | Account | `GET /api/v1/users/me` |
-| Rides (rider) | `POST /api/v1/rides` (requires `Idempotency-Key`), `GET /api/v1/rides/{id}` (includes the 4-digit `startCode` while a driver is on the way — shown to the rider only), `POST /api/v1/rides/{id}/cancel` (fee after the 2-minute free window), `GET /api/v1/riders/me/rides?limit=&cursor=` |
+| Quotes (rider) | `POST /api/v1/quotes` `{pickup, dropoff, vehicleType}` → `{quoteId, quote, fare, surgeMultiplier, distanceMeters, etaToPickupSeconds, expiresAt}`; `quote` is a signed token, valid 2 minutes |
+| Rides (rider) | `POST /api/v1/rides` `{"quote": "<token>"}` (requires `Idempotency-Key`; 422 `INVALID_QUOTE` / `QUOTE_EXPIRED`, 409 `QUOTE_ALREADY_USED`), `GET /api/v1/rides/{id}` (includes the 4-digit `startCode` while a driver is on the way — shown to the rider only), `POST /api/v1/rides/{id}/cancel` (fee after the 2-minute free window), `GET /api/v1/riders/me/rides?limit=&cursor=` |
 | Rides (driver) | `GET /api/v1/rides/{id}`, `POST /api/v1/rides/{id}/arrived`, `/start` `{"code":"1234"}` (422 `INVALID_START_CODE` with `remainingAttempts`; 409 `START_CODE_LOCKED` after 5), `/complete` `{"end":{lat,lng}}` (final fare from the actual end point), `/cancel` (before arrival: the ride is re-dispatched) |
 | Drivers | `PUT/GET /api/v1/drivers/me/availability` (driver), `GET /api/v1/drivers/nearby?lat=&lng=&vehicleType=` (rider map) |
 | Driver WebSocket | `ws://localhost:8083/ws/driver` with `Authorization: Bearer …` (or `?access_token=`); send `{"type":"LOC","lat":..,"lng":..,"heading":..,"speed":..,"ts":..}` every ~4 s; receive `OFFER`, `OFFER_CLOSED`, `TRIP_UPDATE` |
@@ -120,7 +127,7 @@ Errors are always `application/problem+json` with a stable `code` (e.g. `RIDE_AL
 | Local endpoint | URL / address | Credentials |
 |---|---|---|
 | **API gateway** | http://localhost:8080 | JWT from `/api/v1/auth/login` |
-| user-service / trip-service / location-service / dispatch-service | http://localhost:8081 / :8082 / :8084 / :8086 (direct; prefer the gateway) | JWT |
+| user-service / trip-service / location-service / dispatch-service / pricing-service | http://localhost:8081 / :8082 / :8084 / :8086 / :8087 (direct; prefer the gateway) | JWT |
 | realtime-gateway (WebSocket) | ws://localhost:8083/ws/driver, ws://localhost:8083/ws/rider | driver / rider JWT |
 | **Operations map** | http://localhost:8080/ops/map.html | `ops@ride-dispatch.local` / `ops-local-password` (local profile only) |
 | PostgreSQL | `localhost:5432` — `users_db`, `trips_db`, `payments_db` | one role per service, e.g. `trip_service` / `trip_service` |
@@ -145,6 +152,7 @@ platform/
   common-security/      Servlet JWT resource server (auto-configured): 401/403 Problem Details, AuthenticatedUser
   common-test/          Testcontainers configs, MutableClock, HttpTestClient
   driver-state/         Live driver state in Redis: key schema + the Lua scripts that are the only way to change it
+  quote/                Signed fare quotes (HMAC token format, key rotation) shared by pricing and trip services
 services/
   api-gateway/          Spring Cloud Gateway (WebFlux): routing, edge JWT check, edge Problem Details
   user-service/         Accounts, bcrypt, RS256 access tokens, rotating refresh tokens, JWKS
@@ -152,6 +160,7 @@ services/
   location-service/     Driver shifts, Kafka ping ingest → Redis GEO via Lua, stale sweeper, rider map
   realtime-gateway/     Driver WebSocket edge (WebFlux): auth, validation, throttling → Kafka; pushes offers
   dispatch-service/     Matching: sessions, rings, atomic reservation, offers, assignment via trip-service
+  pricing-service/      Quotes (H3 cell, rate card, surge, ETA), supply sampling, Kafka Streams surge topology
 simulator/              Thousands of simulated drivers through the public APIs (virtual threads)
 scripts/                End-to-end smoke test, dispatch consistency checker, ignored-sources guard
 infra/

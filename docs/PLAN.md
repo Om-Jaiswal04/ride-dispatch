@@ -790,6 +790,7 @@ written.** Observability starts in Phase 0, not Phase 7.
 | 2 | ✅ Complete | 279 tests; 5,000-driver simulation (no ramp-up) — 1,250 pings/s, ingest lag p99 9.5 ms, vanished drivers hidden in 26 s, Grafana dashboard verified — see [BENCHMARKS.md](BENCHMARKS.md) |
 | 3 | ✅ Complete | 335 tests incl. the 1,000 × 300 concurrency showcase (mutation-checked); 4 full-system runs, every one consistent between trips_db and Redis; time-to-first-offer p99 0.71 s with supply ≥ demand — see [BENCHMARKS.md](BENCHMARKS.md) |
 | 4 | ✅ Complete | 371 tests (start-code lockout, fees, re-dispatch, release-on-completion, idle-close race — mutation-checked where it matters; V3 migration tested on populated data); 300 trips completed end to end by simulator v3 with 0 client errors, consistent; `DRIVER_LOCATION` to the rider p50 13 ms / p99 17 ms; ops map snapshots verified moving — see [BENCHMARKS.md](BENCHMARKS.md) |
+| 5 | ✅ Complete | 411 tests (quote tamper property test, TopologyTestDriver with a controlled clock — mutation-checked, full Kafka+Redis surge pipeline, V4 migration on populated data); rush-hour run: surge first rises 30 s after demand concentrates, peaks at the 3.00 cap, back to 1.00 6¼ min after; control point stays ≤ 1.28 during the rush; tampered quote rejected end to end — see [BENCHMARKS.md](BENCHMARKS.md) |
 
 ### 16.2 Implementation log
 
@@ -867,6 +868,23 @@ is the delta.)
 - **Simulator v3** drives full trips (and the unhappy paths: hand-backs, wrong codes, no-shows, rider cancels) and
   drains in-flight rides at the end.
 
+**Phase 5**
+- **Quote token** is a small `q1.<keyId>.<payload>.<HMAC-SHA256>` format instead of a JWT (no algorithm negotiation, cannot
+  be confused with an access token), with key ids for rotation → [ADR-0012](adr/0012-hmac-signed-quotes.md).
+  `POST /rides` body is `{quote}` (the plan's `{quoteId, signature}` merged into one opaque token).
+- **The quote carries the full rate card**, and the trip stores it (`fare_base`, `fare_per_km`, `fare_minimum`,
+  `road_factor`): the final fare uses the quoted rates and surge over the actual distance. Rates and the road
+  factor left trip-service; V4 backfilled the cards that were in effect onto older trips.
+- **Surge partitions by city, not by H3 cell**: neighbour spreading needs a whole city in one task. It is a
+  Processor-API processor with **wall-clock punctuation**, because a DSL windowed count never decays in a quiet cell
+  → [ADR-0019](adr/0019-surge-topology-per-city.md).
+- **Supply** is sampled from the dispatch GEO index (available, fresh, in-area drivers) every 15 s on one instance
+  (Redis lease) into a new topic `surge.supply.v1`, instead of being derived from location pings (pings carry no
+  status). One multiplier per cell for all vehicle types.
+- **Surge read path:** Redis `surge:{city}:<cell>` with a TTL, refreshed by republishing every interval. Values older
+  than the TTL are ignored, so a stopped topology or a replayed topic cannot leave stale surge behind.
+- **ETA** in the quote = nearest available driver of that type × road factor / 6 m/s (no routing yet).
+
 **Gotchas found by tests (worth knowing)**
 - JDK `Instant.now()` has nanosecond resolution, PostgreSQL `timestamptz` microseconds, and pgjdbc rounds half-up: a
   stored expiry could land 0.5 µs after the computed one, making a boundary test fail intermittently. Fix: application
@@ -903,6 +921,18 @@ is the delta.)
   (no new transitions → skip the UPDATE) had to go for the same reason.
 - An ops query must not trust a deleted-in-between key: SCAN then HGETALL sees drivers that went offline in between —
   empty hashes are skipped.
+- Kafka Streams 4 renamed `default.deserialization.exception.handler` to `deserialization.exception.handler`; the old
+  key still works only while the new one is unset — use the new one.
+- `BigDecimal.setScale(2, UNNECESSARY)` throws `ArithmeticException`, not `IllegalArgumentException`: validate scale
+  explicitly at domain boundaries (a test caught it leaking out of `FareCard`).
+- Base64 has spare bits in the last character of a 32-byte MAC: compare the canonical *encoded* MAC, or two different
+  token strings verify (the single-character-tamper property test is what makes this visible).
+- Idempotent replay must be checked before validating time-limited inputs: otherwise a retry of a request that
+  succeeded fails with "quote expired".
+- **`new Random(base + index)` gives correlated first draws** (seeds 0..5 all start near 0.4609). For three phases
+  every simulated rider's first "random" gap was the same, and driver start positions covered part of the area. It
+  was found because a surge experiment showed demand arriving in a 5-second burst. Derive per-entity seeds with a
+  mixing function (SplitMix64); `SeedsTest` checks the first draws with a chi-square test.
 
 ---
 

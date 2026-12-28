@@ -39,6 +39,7 @@ public class SimulatorApplication implements CommandLineRunner {
         HttpClient wsClient = HttpClient.newHttpClient();
         Stats stats = new Stats();
         StartCodes codes = new StartCodes();
+        RushHour rushHour = new RushHour(properties.rushHour());
         log.info("Simulating {} drivers against {} / {} for {}", properties.drivers(), properties.gatewayUrl(),
                 properties.realtimeUrl(), properties.duration().isZero() ? "ever" : properties.duration());
 
@@ -60,7 +61,8 @@ public class SimulatorApplication implements CommandLineRunner {
             }
             log.info("Starting drivers over {}", properties.rampUp());
 
-            List<SimulatedRider> riders = setUpRiders(api, stats, codes, threads);
+            List<SimulatedRider> riders = setUpRiders(api, stats, codes, rushHour, threads);
+            SurgeProbe probe = properties.rushHour().enabled() && !riders.isEmpty() ? setUpProbe(api, rushHour) : null;
             if (!riders.isEmpty()) {
                 threads.submit(() -> {
                     try {
@@ -70,6 +72,12 @@ public class SimulatorApplication implements CommandLineRunner {
                         return;
                     }
                     log.info("Starting {} riders ({})", riders.size(), properties.riderMode());
+                    rushHour.ridersStarted(Instant.now());
+                    if (probe != null) {
+                        log.info("Rush hour: {} of requests at the hotspot from +{} to +{}", properties.rushHour().share(),
+                                properties.rushHour().from(), properties.rushHour().until());
+                        threads.submit(probe);
+                    }
                     riders.forEach(threads::submit);
                 });
             }
@@ -93,6 +101,9 @@ public class SimulatorApplication implements CommandLineRunner {
                 }
             }
             riders.forEach(SimulatedRider::stop);
+            if (probe != null) {
+                probe.stop();
+            }
             log.info("Stopping ({})", properties.goOfflineOnExit() ? "drivers go offline" : "abrupt: drivers just disappear");
             Semaphore permits = new Semaphore(properties.setupConcurrency());
             List<Future<?>> stops = new ArrayList<>();
@@ -111,11 +122,23 @@ public class SimulatorApplication implements CommandLineRunner {
             }
             log.info("final stats: {}", stats.line());
             log.info("{}", stats.assignLatency());
+            if (probe != null) {
+                log.info("{}", probe.summary());
+            }
             threads.shutdownNow();
         }
     }
 
-    private List<SimulatedRider> setUpRiders(ApiClient api, Stats stats, StartCodes codes, ExecutorService threads) throws Exception {
+    /** The probe uses its own rider account (index after the simulated riders). */
+    private SurgeProbe setUpProbe(ApiClient api, RushHour rushHour) {
+        RiderAccount account = RiderAccount.of(properties.riders());
+        Retry.withBackoff(properties.maxAttempts(), () -> api.ensureRiderAccount(account, properties.password()));
+        ApiClient.Tokens tokens = Retry.withBackoff(properties.maxAttempts(), () -> api.login(account.email(), properties.password()));
+        return new SurgeProbe(api, tokens, properties, rushHour);
+    }
+
+    private List<SimulatedRider> setUpRiders(ApiClient api, Stats stats, StartCodes codes, RushHour rushHour, ExecutorService threads)
+            throws Exception {
         Semaphore permits = new Semaphore(properties.setupConcurrency());
         List<Future<SimulatedRider>> futures = new ArrayList<>();
         for (int i = 0; i < properties.riders(); i++) {
@@ -125,7 +148,7 @@ public class SimulatorApplication implements CommandLineRunner {
                 try {
                     Retry.withBackoff(properties.maxAttempts(), () -> api.ensureRiderAccount(account, properties.password()));
                     ApiClient.Tokens tokens = Retry.withBackoff(properties.maxAttempts(), () -> api.login(account.email(), properties.password()));
-                    return new SimulatedRider(account, tokens, api, properties, stats, codes);
+                    return new SimulatedRider(account, tokens, api, properties, stats, codes, rushHour);
                 } finally {
                     permits.release();
                 }

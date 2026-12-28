@@ -92,6 +92,8 @@ flowchart TB
 | dispatch-service (matching, offers, assignment) + offer push | 3 | ✅ Done (1,000 × 300 showcase; full-system runs consistent) |
 | Trip lifecycle (arrive / start code / complete, fees, driver hand-back → re-dispatch) | 4 | ✅ Done |
 | Rider push (`/ws/rider`: `TRIP_UPDATE` from trip events, `DRIVER_LOCATION` from ping forwarding), OPERATOR role + live map | 4 | ✅ Done (ADR-0018) |
+| pricing-service: signed quotes (ADR-0012), quote-only ride requests, locked rate cards | 5 | ✅ Done |
+| Surge: H3 cells (ADR-0003), per-city Kafka Streams processor, supply sampling, Redis read path (ADR-0019) | 5 | ✅ Done |
 | pricing-service | 5 | — |
 | payment-service | 6 | — |
 
@@ -197,6 +199,32 @@ sequenceDiagram
     T-)K: outbox → trip.events.v1 (TripDriverArrived, TripStarted, TripCompleted)
     K-)R: TRIP_UPDATE (allow-listed fields) → rider + driver sockets
     K-)D: TripCompleted → release-driver.lua (ON_TRIP → AVAILABLE, only for THIS trip)
+```
+
+### Pricing and surge (Phase 5)
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant Ri as Rider app
+    participant P as pricing-service
+    participant X as Redis
+    participant T as trip-service
+    participant K as Kafka
+    participant S as surge topology (in pricing-service)
+    Ri->>P: POST /api/v1/quotes {pickup, dropoff, type}
+    P->>X: GET surge:{city}:<H3 cell of pickup> (absent = 1.00); nearest driver → ETA
+    P-->>Ri: {fare, surge, quote = q1.<key>.<payload>.<HMAC>} (2 min)
+    Ri->>T: POST /api/v1/rides {quote}
+    T->>T: verify HMAC + rider + expiry locally (no call to pricing); trip stores rate card, cell, quote id (unique)
+    T-)K: TripRequested {pickupCell} (outbox)
+    loop every 15 s
+        P->>X: count AVAILABLE drivers per cell (GEO index) → surge.supply.v1
+    end
+    K-)S: demand + supply, repartitioned by city
+    S->>S: punctuate: 5-min demand / supply → clamp → EMA → spill to neighbours
+    S-)K: surge.v1 {cell, multiplier} (each interval while surging; one 1.00 when it ends)
+    K-)P: listener → SET surge:{city}:<cell> EX 180 (or DEL)
 ```
 
 ## Cross-cutting conventions (already enforced)

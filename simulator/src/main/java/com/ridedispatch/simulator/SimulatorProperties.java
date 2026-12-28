@@ -25,6 +25,9 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  * @param driverCancelProbability chance a driver hands an assigned ride back before arriving (re-dispatch)
  * @param wrongCodeProbability chance a driver first types a wrong start code
  * @param drainTimeout   at the end, riders stop requesting and in-flight rides get this long to finish
+ * @param rushHour       a demand hotspot (surge demo): during [from, until) after the riders start, {@code share} of
+ *                       ride requests are picked up within {@code radiusMeters} of the hotspot; a probe quotes there
+ *                       every 15 s and logs the multiplier
  * @param riderWarmup    riders start this long after the drivers, so drivers are online and pinging
  * @param acceptProbability chance a driver accepts an offer (otherwise declines)
  * @param maxAcceptDelay drivers answer offers after a random delay up to this
@@ -52,6 +55,7 @@ record SimulatorProperties(
         @DefaultValue("0.03") double driverCancelProbability,
         @DefaultValue("0.05") double wrongCodeProbability,
         @DefaultValue("3m") Duration drainTimeout,
+        @DefaultValue RushHour rushHour,
         @DefaultValue("15s") Duration riderWarmup,
         @DefaultValue("0.9") double acceptProbability,
         @DefaultValue("3s") Duration maxAcceptDelay,
@@ -66,6 +70,19 @@ record SimulatorProperties(
         }
         if (tripSpeedMps <= 0 || tripSpeedMps > 60) {
             throw new IllegalArgumentException("trip-speed-mps must be within (0, 60]");
+        }
+    }
+
+    record RushHour(
+            @DefaultValue("0") double share,
+            @DefaultValue("12.9716") double lat,
+            @DefaultValue("77.5946") double lng,
+            @DefaultValue("600") double radiusMeters,
+            @DefaultValue("0s") Duration from,
+            @DefaultValue("0s") Duration until) {
+
+        boolean enabled() {
+            return share > 0 && until.compareTo(from) > 0;
         }
     }
 

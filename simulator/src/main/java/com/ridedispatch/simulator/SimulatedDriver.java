@@ -69,8 +69,8 @@ final class SimulatedDriver implements Runnable {
         this.wsClient = wsClient;
         this.properties = properties;
         this.stats = stats;
-        this.walk = new RandomWalk(properties.seed() * 1_000_003 + account.index(), properties.area());
-        this.jitter = new Random(properties.seed() + account.index());
+        this.walk = new RandomWalk(Seeds.of(properties.seed(), Seeds.Stream.DRIVER_WALK, account.index()), properties.area());
+        this.jitter = new Random(Seeds.of(properties.seed(), Seeds.Stream.DRIVER_JITTER, account.index()));
     }
 
     @Override

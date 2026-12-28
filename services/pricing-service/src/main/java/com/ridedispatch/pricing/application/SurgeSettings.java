@@ -22,7 +22,7 @@ public record SurgeSettings(
         @DefaultValue("15s") Duration interval,
         @DefaultValue("0.5") double sensitivity,
         @DefaultValue("1.0") double threshold,
-        @DefaultValue("3") int minDemand,
+        @DefaultValue("5") int minDemand,
         @DefaultValue("0.5") double alpha,
         @DefaultValue("0.5") double spill,
         @DefaultValue("90s") Duration supplyStaleAfter,

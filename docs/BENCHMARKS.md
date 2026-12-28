@@ -3,6 +3,18 @@
 Every number here was measured, with the setup needed to reproduce it. Failures are recorded too: they are where the
 design improved.
 
+> **Erratum (found in Phase 5):** until then, the simulator seeded each driver and rider with `new Random(base + index)`.
+> java.util.Random's first outputs for nearby seeds are almost equal. As a result:
+> - drivers' **start positions** covered only part of the area (over 5,000 drivers, start latitudes fell in deciles 1–6
+>   only);
+> - drivers' **first ping delay** clustered in two values, so pings began in near-lockstep and drifted apart by ±200 ms
+>   per ping;
+> - every **STEADY rider's first request** came after the same "random" gap, so they arrived as one burst.
+>
+> The Phase 2–4 results below were measured under those conditions: burstier and more clustered than described, which
+> is harsher for ingest and dispatch, and does not change their conclusions. Seeds are now mixed with SplitMix64
+> (`Seeds`, tested for uniformity). See Phase 5.
+
 ## Environment
 
 | | |
@@ -162,3 +174,50 @@ Two `GET /api/v1/ops/drivers?city=blr` snapshots 3 s apart through the gateway (
 233 had moved (pings every 4 s). Without a token: 401; the page itself (`/ops/map.html`) is public and holds no data.
 The page's script was checked with `node --check` and a stubbed smoke test (sign in → render → 401 → refresh → retry
 → stale markers removed); no browser was available in this environment.
+
+## Phase 5 — pricing and surge: rush hour at a hotspot (2026-12-28)
+
+The full system plus pricing-service (7 services). Riders quote first (`POST /api/v1/quotes`), then request with the
+signed quote. A **rush hour** sends a share of the requests to pickups within 500–600 m of one point (12.9716, 77.5946)
+for 4 minutes. A probe quotes every 15 s from the hotspot and from a **control point** 3.3 km south, and logs both
+multipliers. Surge parameters: 5-min window, 15-s interval, sensitivity 0.5, threshold 1.0, α 0.5, spill 0.5, cap 3.00.
+Same area as Phase 4 (6.7 × 6.5 km, about 58 H3 cells).
+
+Before the runs, the services started on the Phase 4 database. trip-service's **V4 migration backfilled the
+rate cards onto 360 live trips** (ECONOMY 257, PREMIUM 71, XL 32, each with the card that was in effect), and
+`scripts/smoke-phase1.sh` passed **20/20** through the gateway. That included quote → ride, replay, `QUOTE_ALREADY_USED`
+on reuse and **`INVALID_QUOTE` for a tampered token**.
+
+| | Run 1 ❌ not a hotspot test | Run 2 ⚠️ flawed input | **Run 3 ✅** |
+|---|---|---|---|
+| Drivers / STEADY riders (mean gap) | 300 / 300 (60 s) | 300 / 100 (2 min) | 300 / 150 (2 min) |
+| Rush hour (share, window) | 50%, +2..+6 min | 80%, +2..+6 min | 80%, +3..+7 min |
+| `min-demand` | 3 | 3 | **5** |
+| Hotspot before the rush | 2.00 at +60 s, already surging | 1.25–1.38 at +90 s | **1.00** throughout |
+| First rise after the rush starts | — | — | **+30 s** (2.00), 2.75 after 60 s, 3.00 after 150 s |
+| Back to 1.00 after the rush ends | never (3.00 to the end) | about +6 min, then noise | **+6 min 15 s** (5-min window drains, then EMA) |
+| Control point during / after the rush | 3.00 (city-wide) | up to 1.19 / up to 1.75 | **≤ 1.28** / up to 1.91 ¹ |
+| Rides / completed / client errors | 834 / 716 / 0 | 251 / 228 / 0 | 378 / 341 / 0 |
+| Quotes surged | 585 of 834 | 63 of 251 | 107 of 378 |
+| Consistency check | ✅ | ✅ | ✅ |
+
+1. **Spill, not local demand.** The control cell never had more than one request a minute, so its own raw surge is
+   always 1.00. Cell `886189258bfffff`, about 950 m away on the area's southern edge, had 7 requests in 7 minutes with
+   about one available driver nearby. That gives `raw = 1 + 0.5 × (5 − 1) = 3.0`, smoothed to about 2.8, and half the
+   excess spills to the control cell: 1.9. Edge cells draw from fewer neighbours, so their supply runs thin.
+
+What the runs taught:
+- **Run 1: surge is supply-relative.** Demand about equal to supply keeps the whole fleet busy, so available drivers
+  per cell drop to about 0 and the model correctly surges the entire city to the cap. It is a valid test of
+  supply exhaustion, not of a hotspot.
+- **Run 2: a simulator bug present since Phase 2.** Demand arrived as one burst: all 100 riders' first requests within 5.1 s.
+  `new Random(base + index)` gives nearly equal first draws for nearby seeds, so every rider waited the same
+  "random" gap. When the rush began, most riders were still on those first trips, and the hotspot cell saw only 21
+  rush requests. The same bug clustered driver start positions and first ping delays (see the erratum at the top).
+  Fix: SplitMix64-mixed seeds, checked with a chi-square test.
+- **Small counts are noise.** With requests spread over about 58 cells, 3 requests in 5 minutes happen in quiet cells
+  by chance and made them surge (run 2's control blips). `min-demand` is now 5. In run 3 the hotspot stayed at 1.00
+  for 3 minutes before the rush.
+- **Decay without any traffic.** After run 1 the fleet went offline (sampled supply 0) while 43 cells were still
+  surging. All of them were cleared from Redis about 87 s after the last demand left the window: one 1.00 each, then
+  DEL.

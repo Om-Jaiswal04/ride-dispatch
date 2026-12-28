@@ -22,20 +22,22 @@ final class SimulatedRider implements Runnable {
     private final SimulatorProperties properties;
     private final Stats stats;
     private final StartCodes codes;
+    private final RushHour rushHour;
     private final Random random;
     private volatile ApiClient.Tokens tokens;
     private volatile boolean stopRequesting;
     private volatile boolean stopped;
 
     SimulatedRider(RiderAccount account, ApiClient.Tokens tokens, ApiClient api, SimulatorProperties properties, Stats stats,
-            StartCodes codes) {
+            StartCodes codes, RushHour rushHour) {
         this.account = account;
         this.tokens = tokens;
         this.api = api;
         this.properties = properties;
         this.stats = stats;
         this.codes = codes;
-        this.random = new Random(properties.seed() * 7_919 + account.index());
+        this.rushHour = rushHour;
+        this.random = new Random(Seeds.of(properties.seed(), Seeds.Stream.RIDER, account.index()));
     }
 
     @Override
@@ -57,7 +59,8 @@ final class SimulatedRider implements Runnable {
 
     private void rideOnce() {
         refreshIfNeeded();
-        GeoPoint pickup = randomPoint();
+        GeoPoint hotspotPickup = rushHour.pickupOrNull(random);
+        GeoPoint pickup = hotspotPickup != null ? hotspotPickup : randomPoint();
         GeoPoint dropoff;
         double distance;
         do {

@@ -3,7 +3,6 @@ package com.ridedispatch.pricing.application;
 import com.ridedispatch.common.domain.GeoPoint;
 import com.ridedispatch.pricing.domain.PricingCity;
 import java.time.Clock;
-import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -64,9 +63,5 @@ public class SupplySampler {
                 log.warn("Supply sample for {} failed: {}", city.id(), e.toString());
             }
         }
-    }
-
-    Duration interval() {
-        return settings.sampleInterval();
     }
 }
