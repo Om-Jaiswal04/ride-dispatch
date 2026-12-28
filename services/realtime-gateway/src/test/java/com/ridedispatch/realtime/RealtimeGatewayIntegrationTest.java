@@ -51,6 +51,11 @@ class RealtimeGatewayIntegrationTest {
         NewTopic pings() {
             return new NewTopic(Topics.DRIVER_LOCATION, 3, (short) 1);
         }
+
+        @Bean
+        NewTopic notifications() {
+            return new NewTopic(Topics.NOTIFICATIONS, 3, (short) 1);
+        }
     }
 
     private static final TestJwtIssuer TOKENS = new TestJwtIssuer();
@@ -72,6 +77,12 @@ class RealtimeGatewayIntegrationTest {
 
     @Autowired
     private KafkaAdmin kafkaAdmin;
+
+    @Autowired
+    private org.springframework.kafka.core.KafkaTemplate<String, String> kafkaTemplate;
+
+    @Autowired
+    private org.springframework.kafka.config.KafkaListenerEndpointRegistry listeners;
 
     private final List<TestSocket> sockets = new ArrayList<>();
     private KafkaConsumer<String, String> consumer;
@@ -175,6 +186,28 @@ class RealtimeGatewayIntegrationTest {
             socket.send(loc(12.97 + i * 0.001, 77.59));
         }
         assertThat(pingsFor(driver, Duration.ofSeconds(3))).as("one per second at most").hasSize(1);
+    }
+
+    // ------------------------------------------------------------------ push
+
+    @Test
+    void notificationsArePushedToTheRightDriversSocket() throws Exception {
+        for (var container : listeners.getListenerContainers()) {
+            org.springframework.kafka.test.utils.ContainerTestUtils.waitForAssignment(container, 3);
+        }
+        TestSocket mine = connect(driverToken(driver));
+        UUID other = UUID.randomUUID();
+        TestSocket theirs = connect(driverToken(other));
+        await().atMost(Duration.ofSeconds(5)).until(() -> new HttpTestClient(port).get("/actuator/prometheus", null).raw().body()
+                .matches("(?s).*rd_ws_connections\\{[^}]*\\} [2-9].*"));
+
+        String offerId = UUID.randomUUID().toString();
+        kafkaTemplate.send(Topics.NOTIFICATIONS, driver.toString(), JSON.writeValueAsString(new com.ridedispatch.common.events.Notification(
+                driver, java.util.Map.of("type", "OFFER", "offerId", offerId)))).get();
+
+        String pushed = mine.nextMessage();
+        assertThat(pushed).contains("\"type\":\"OFFER\"").contains(offerId).doesNotContain("userId");
+        assertThat(theirs.messages.poll(1, java.util.concurrent.TimeUnit.SECONDS)).as("not someone else's").isNull();
     }
 
     // ------------------------------------------------------------------ protection

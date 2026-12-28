@@ -27,7 +27,8 @@ import tools.jackson.databind.json.JsonMapper;
 
 /**
  * One driver connection. Inbound: {@code {"type":"LOC","lat":..,"lng":..,"heading":..,"speed":..,"ts":<epoch ms>}}.
- * Outbound (for now only errors): {@code {"type":"ERROR","code":..,"detail":..}}.
+ * Outbound: pushed notifications (e.g. {@code {"type":"OFFER",...}}, {@code {"type":"OFFER_CLOSED",...}}) and
+ * {@code {"type":"ERROR","code":..,"detail":..}} for invalid input.
  *
  * <p>Close codes: 1008 too many invalid messages, 1009 frame too large (Netty), 4001 access token expired
  * (reconnect with a fresh token), 4002 idle timeout.
@@ -46,14 +47,16 @@ class DriverSocketHandler implements WebSocketHandler {
     private static final Logger log = LoggerFactory.getLogger(DriverSocketHandler.class);
 
     private final PingPublisher publisher;
+    private final ConnectionRegistry connections;
     private final RealtimeProperties properties;
     private final RealtimeMetrics metrics;
     private final JsonMapper jsonMapper;
     private final Clock clock;
 
-    DriverSocketHandler(PingPublisher publisher, RealtimeProperties properties, RealtimeMetrics metrics,
-            JsonMapper jsonMapper, Clock clock) {
+    DriverSocketHandler(PingPublisher publisher, ConnectionRegistry connections, RealtimeProperties properties,
+            RealtimeMetrics metrics, JsonMapper jsonMapper, Clock clock) {
         this.publisher = publisher;
+        this.connections = connections;
         this.properties = properties;
         this.metrics = metrics;
         this.jsonMapper = jsonMapper;
@@ -72,7 +75,8 @@ class DriverSocketHandler implements WebSocketHandler {
         UUID driverId = UUID.fromString(token.getSubject());
         AtomicReference<Instant> lastAccepted = new AtomicReference<>(Instant.EPOCH);
         AtomicInteger invalidCount = new AtomicInteger();
-        Sinks.Many<String> outbound = Sinks.many().unicast().onBackpressureBuffer();
+        // Bounded per-socket buffer: a slow client loses pushes (counted), never server memory.
+        Sinks.Many<String> outbound = Sinks.many().unicast().onBackpressureBuffer(new java.util.concurrent.ArrayBlockingQueue<>(64));
 
         Mono<Void> input = session.receive()
                 .timeout(properties.idleTimeout())
@@ -89,9 +93,11 @@ class DriverSocketHandler implements WebSocketHandler {
                 .then(Mono.defer(() -> session.close(TOKEN_EXPIRED)));
 
         metrics.connections.incrementAndGet();
+        connections.register(driverId, outbound);
         log.debug("Driver {} connected", driverId);
         return Mono.firstWithSignal(Mono.when(input, output), expiry)
                 .doFinally(signal -> {
+                    connections.unregister(driverId, outbound);
                     metrics.connections.decrementAndGet();
                     log.debug("Driver {} disconnected ({})", driverId, signal);
                 });

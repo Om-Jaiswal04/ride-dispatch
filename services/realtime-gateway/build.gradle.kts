@@ -17,4 +17,5 @@ dependencies {
     testImplementation(project(":platform:common-test"))
     testImplementation(testFixtures(project(":platform:common-jwt")))
     testImplementation(libs.awaitility)
+    testImplementation(libs.spring.boot.starter.kafka.test)
 }

@@ -3,6 +3,9 @@ spring:
     name: realtime-gateway
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    consumer:   # notifications: one group per node (set on the listener), starting at the live edge
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
     producer:
       # Telemetry trade-off: leader-only acks and no idempotence. A lost ping is replaced within seconds; latency
       # and throughput matter more than per-ping durability.
