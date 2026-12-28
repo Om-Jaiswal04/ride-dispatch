@@ -20,5 +20,6 @@ include(
     "platform:common-domain",
     "platform:common-events",
     "platform:common-web",
+    "platform:common-security",
     "platform:common-test",
 )
