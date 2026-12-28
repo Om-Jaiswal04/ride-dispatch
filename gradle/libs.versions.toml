@@ -17,6 +17,7 @@ spring-boot-gradle-plugin = { module = "org.springframework.boot:spring-boot-gra
 jspecify = { module = "org.jspecify:jspecify" }
 jackson-databind = { module = "tools.jackson.core:jackson-databind" }
 spring-boot-starter-webmvc = { module = "org.springframework.boot:spring-boot-starter-webmvc" }
+spring-boot-starter-webflux = { module = "org.springframework.boot:spring-boot-starter-webflux" }
 spring-boot-starter-validation = { module = "org.springframework.boot:spring-boot-starter-validation" }
 spring-security-core = { module = "org.springframework.security:spring-security-core" }
 spring-security-oauth2-jose = { module = "org.springframework.security:spring-security-oauth2-jose" }

@@ -25,6 +25,7 @@ include(
     "platform:common-test",
     "services:api-gateway",
     "services:location-service",
+    "services:realtime-gateway",
     "services:user-service",
     "services:trip-service",
 )

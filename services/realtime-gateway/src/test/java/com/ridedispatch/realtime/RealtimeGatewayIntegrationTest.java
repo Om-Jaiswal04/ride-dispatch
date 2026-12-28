@@ -1,0 +1,231 @@
+package com.ridedispatch.realtime;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.awaitility.Awaitility.await;
+
+import com.ridedispatch.common.events.DriverLocationPing;
+import com.ridedispatch.common.events.Topics;
+import com.ridedispatch.common.jwt.test.JwksTestServer;
+import com.ridedispatch.common.jwt.test.TestJwtIssuer;
+import com.ridedispatch.common.test.HttpTestClient;
+import com.ridedispatch.common.test.KafkaContainerConfig;
+import java.net.URI;
+import java.net.http.WebSocketHandshakeException;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Properties;
+import java.util.UUID;
+import java.util.concurrent.CompletionException;
+import org.apache.kafka.clients.admin.NewTopic;
+import org.apache.kafka.clients.consumer.ConsumerConfig;
+import org.apache.kafka.clients.consumer.ConsumerRecord;
+import org.apache.kafka.clients.consumer.KafkaConsumer;
+import org.apache.kafka.common.serialization.StringDeserializer;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
+import org.springframework.kafka.core.KafkaAdmin;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import tools.jackson.databind.json.JsonMapper;
+
+@Testcontainers(disabledWithoutDocker = true)
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = "rd.realtime.idle-timeout=4s")
+@Import({KafkaContainerConfig.class, RealtimeGatewayIntegrationTest.Topics_.class})
+class RealtimeGatewayIntegrationTest {
+
+    @TestConfiguration(proxyBeanMethods = false)
+    static class Topics_ {
+        @Bean
+        NewTopic pings() {
+            return new NewTopic(Topics.DRIVER_LOCATION, 3, (short) 1);
+        }
+    }
+
+    private static final TestJwtIssuer TOKENS = new TestJwtIssuer();
+    private static final JwksTestServer JWKS = JwksTestServer.serving(TOKENS);
+    private static final JsonMapper JSON = JsonMapper.builder().build();
+
+    @DynamicPropertySource
+    static void jwks(DynamicPropertyRegistry registry) {
+        registry.add("rd.realtime.jwt.jwk-set-uri", () -> JWKS.uri().toString());
+    }
+
+    @AfterAll
+    static void stop() {
+        JWKS.close();
+    }
+
+    @LocalServerPort
+    private int port;
+
+    @Autowired
+    private KafkaAdmin kafkaAdmin;
+
+    private final List<TestSocket> sockets = new ArrayList<>();
+    private KafkaConsumer<String, String> consumer;
+    private UUID driver;
+
+    @BeforeEach
+    void setUp() {
+        driver = UUID.randomUUID();
+        Properties props = new Properties();
+        props.putAll(kafkaAdmin.getConfigurationProperties());
+        props.put(ConsumerConfig.GROUP_ID_CONFIG, "test-" + UUID.randomUUID());
+        props.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest");
+        consumer = new KafkaConsumer<>(props, new StringDeserializer(), new StringDeserializer());
+        consumer.subscribe(List.of(Topics.DRIVER_LOCATION));
+    }
+
+    @AfterEach
+    void tearDown() {
+        sockets.forEach(TestSocket::close);
+        consumer.close();
+    }
+
+    private URI uri(String query) {
+        return URI.create("ws://localhost:" + port + "/ws/driver" + (query == null ? "" : "?" + query));
+    }
+
+    private TestSocket connect(String token) {
+        TestSocket socket = TestSocket.connect(uri(null), token);
+        sockets.add(socket);
+        return socket;
+    }
+
+    private static String driverToken(UUID id) {
+        return TOKENS.token(id, "DRIVER");
+    }
+
+    private static String loc(double lat, double lng) {
+        return "{\"type\":\"LOC\",\"lat\":" + lat + ",\"lng\":" + lng + ",\"heading\":90,\"speed\":8.5,\"ts\":"
+                + Instant.now().toEpochMilli() + "}";
+    }
+
+    /** Pings for {@code driver} that reached Kafka within {@code window}. */
+    private List<ConsumerRecord<String, String>> pingsFor(UUID id, Duration window) {
+        List<ConsumerRecord<String, String>> found = new ArrayList<>();
+        long deadline = System.currentTimeMillis() + window.toMillis();
+        while (System.currentTimeMillis() < deadline) {
+            for (ConsumerRecord<String, String> r : consumer.poll(Duration.ofMillis(200))) {
+                if (id.toString().equals(r.key())) {
+                    found.add(r);
+                }
+            }
+        }
+        return found;
+    }
+
+    // ------------------------------------------------------------------ authentication
+
+    @Test
+    void handshakeRequiresAValidDriverToken() {
+        assertHandshakeStatus(null, null, 401);
+        assertHandshakeStatus(TOKENS.token(UUID.randomUUID(), "RIDER"), null, 403);
+        assertHandshakeStatus(new TestJwtIssuer().token(UUID.randomUUID(), "DRIVER"), null, 401);   // unknown key
+    }
+
+    private void assertHandshakeStatus(String token, String query, int status) {
+        assertThatThrownBy(() -> TestSocket.connect(uri(query), token))
+                .isInstanceOf(CompletionException.class)
+                .cause().isInstanceOf(WebSocketHandshakeException.class)
+                .satisfies(e -> assertThat(((WebSocketHandshakeException) e).getResponse().statusCode()).isEqualTo(status));
+    }
+
+    @Test
+    void browsersMayPassTheTokenAsAQueryParameter() throws Exception {
+        TestSocket socket = TestSocket.connect(uri("access_token=" + driverToken(driver)), null);
+        sockets.add(socket);
+        socket.send(loc(12.97, 77.59));
+        assertThat(pingsFor(driver, Duration.ofSeconds(5))).hasSize(1);
+    }
+
+    // ------------------------------------------------------------------ publishing
+
+    @Test
+    void pingsArePublishedKeyedByDriverWithServerReceiveTime() {
+        Instant before = Instant.now();
+        connect(driverToken(driver)).send(loc(12.9756, 77.6066));
+
+        List<ConsumerRecord<String, String>> records = pingsFor(driver, Duration.ofSeconds(5));
+        assertThat(records).hasSize(1);
+        DriverLocationPing ping = JSON.readValue(records.getFirst().value(), DriverLocationPing.class);
+        assertThat(ping.driverId()).as("from the token, never from the message").isEqualTo(driver);
+        assertThat(ping.lat()).isEqualTo(12.9756);
+        assertThat(ping.heading()).isEqualTo(90.0);
+        assertThat(ping.receivedAt()).isBetween(before.minusMillis(1), Instant.now());
+        assertThat(new String(records.getFirst().headers().lastHeader("rd-event-type").value())).isEqualTo("DriverLocationPing");
+    }
+
+    @Test
+    void floodsAreThrottledPerConnection() {
+        TestSocket socket = connect(driverToken(driver));
+        for (int i = 0; i < 5; i++) {
+            socket.send(loc(12.97 + i * 0.001, 77.59));
+        }
+        assertThat(pingsFor(driver, Duration.ofSeconds(3))).as("one per second at most").hasSize(1);
+    }
+
+    // ------------------------------------------------------------------ protection
+
+    @Test
+    void invalidMessagesGetErrorFramesAndRepeatedAbuseClosesTheSocket() throws Exception {
+        TestSocket socket = connect(driverToken(driver));
+
+        socket.send("not json");
+        assertThat(socket.nextMessage()).contains("\"type\":\"ERROR\"").contains("INVALID_MESSAGE");
+        socket.send("{\"type\":\"CHAT\",\"text\":\"hi\"}");
+        assertThat(socket.nextMessage()).contains("UNSUPPORTED_TYPE");
+        socket.send("{\"type\":\"LOC\",\"lat\":95,\"lng\":77}");
+        assertThat(socket.nextMessage()).contains("INVALID_MESSAGE");
+
+        for (int i = 0; i < 7; i++) {
+            socket.send("garbage " + i);
+        }
+        assertThat(socket.awaitClose(Duration.ofSeconds(5))).isEqualTo(1008);
+        assertThat(pingsFor(driver, Duration.ofSeconds(1))).isEmpty();
+    }
+
+    @Test
+    void oversizedFramesCloseTheConnection() throws Exception {
+        TestSocket socket = connect(driverToken(driver));
+        socket.send("{\"type\":\"LOC\",\"pad\":\"" + "x".repeat(5_000) + "\"}");
+        assertThat(socket.awaitClose(Duration.ofSeconds(5))).isEqualTo(1009);
+    }
+
+    @Test
+    void theSocketClosesWhenTheAccessTokenExpires() throws Exception {
+        Instant now = Instant.now();
+        String shortLived = TOKENS.token(driver, c -> c.claim("roles", List.of("DRIVER"))
+                .issuedAt(now).notBefore(now).expiresAt(now.plusSeconds(2)));
+        TestSocket socket = connect(shortLived);
+        assertThat(socket.awaitClose(Duration.ofSeconds(6))).isEqualTo(4001);
+    }
+
+    @Test
+    void idleConnectionsAreClosed() throws Exception {
+        TestSocket socket = connect(driverToken(driver));
+        assertThat(socket.awaitClose(Duration.ofSeconds(8))).isEqualTo(4002);
+    }
+
+    @Test
+    void connectionsAreCountedInMetrics() {
+        connect(driverToken(driver));
+        HttpTestClient http = new HttpTestClient(port);
+        await().atMost(Duration.ofSeconds(5)).untilAsserted(() ->
+                assertThat(http.get("/actuator/prometheus", null).raw().body()).containsPattern("rd_ws_connections\\{[^}]*\\} [1-9]"));
+        assertThat(http.get("/actuator/health", null).status()).isEqualTo(200);
+        assertThat(http.get("/ws/rider", null).status()).as("unknown endpoints are closed").isIn(401, 403);
+    }
+}
