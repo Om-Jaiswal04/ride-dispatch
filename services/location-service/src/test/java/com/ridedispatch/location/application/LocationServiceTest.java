@@ -32,7 +32,10 @@ class LocationServiceTest {
     private final RecordingStore store = new RecordingStore();
     private final MutableClock clock = new MutableClock(NOW);
     private final SimpleMeterRegistry meters = new SimpleMeterRegistry();
-    private final LocationService service = new LocationService(store, new LocationProperties(
+    private final List<String> forwardedToRiders = new ArrayList<>();
+    private final RiderNotifier riders = (rider, trip, driver, position, heading, at) ->
+            forwardedToRiders.add(rider + "|" + trip + "|" + driver + "|" + position.lat() + "|" + heading + "|" + at);
+    private final LocationService service = new LocationService(store, riders, new LocationProperties(
             Duration.ofSeconds(20), Duration.ofSeconds(5), Duration.ofSeconds(20), Duration.ofHours(12),
             List.of(new LocationProperties.CityProperties("blr", 12.80, 77.40, 13.20, 77.85))), clock, meters);
 
@@ -59,6 +62,24 @@ class LocationServiceTest {
         assertThat(store.shiftLookups).as("one batched lookup").isEqualTo(1);
         assertThat(meters.get("location.pings").tag("outcome", "applied").counter().count()).isEqualTo(2);
         assertThat(meters.get("location.ingest.lag").timer().count()).isEqualTo(2);
+    }
+
+    @Test
+    void onTripDriversPingsAreForwardedToTheirRider() {
+        UUID onTrip = UUID.randomUUID();
+        UUID available = UUID.randomUUID();
+        UUID rider = UUID.randomUUID();
+        UUID trip = UUID.randomUUID();
+        store.shifts.put(onTrip, "blr");
+        store.shifts.put(available, "blr");
+        store.riders.put(onTrip, new UUID[] {trip, rider});
+
+        service.applyPings(List.of(
+                new DriverLocationPing(1, onTrip, 12.971, 77.60, 90.0, 8.0, null, NOW.minusSeconds(1)),
+                ping(available, 12.972, NOW.minusSeconds(1))));
+
+        assertThat(forwardedToRiders).containsExactly(rider + "|" + trip + "|" + onTrip + "|12.971|90.0|" + NOW.minusSeconds(1));
+        assertThat(meters.get("location.pings.forwarded").counter().count()).isEqualTo(1);
     }
 
     @Test
@@ -94,6 +115,7 @@ class LocationServiceTest {
     static final class RecordingStore implements DriverStateStore {
         final Map<UUID, String> shifts = new HashMap<>();
         final Map<UUID, Update> updates = new HashMap<>();
+        final Map<UUID, UUID[]> riders = new HashMap<>();   // driver -> {trip, rider} while on a trip
         List<GeoPoint> nearbyResult = List.of();
         int shiftLookups;
 
@@ -109,11 +131,12 @@ class LocationServiceTest {
             return r;
         }
         @Override public Optional<DriverState> state(String c, UUID d) {
-            return Optional.of(new DriverState(c, DriverStatus.AVAILABLE, VehicleType.ECONOMY, MG_ROAD, NOW, NOW, null, null));
+            return Optional.of(new DriverState(c, DriverStatus.AVAILABLE, VehicleType.ECONOMY, MG_ROAD, NOW, NOW, null, null, null));
         }
-        @Override public UpdateResult updateLocation(String c, UUID d, GeoPoint p, Instant at, boolean inArea) {
+        @Override public LocationUpdate updateLocation(String c, UUID d, GeoPoint p, Instant at, boolean inArea) {
             updates.put(d, new Update(p, inArea));
-            return UpdateResult.APPLIED;
+            UUID[] trip = riders.get(d);
+            return trip == null ? LocationUpdate.APPLIED : new LocationUpdate(UpdateResult.APPLIED, trip[0], trip[1]);
         }
         @Override public List<UUID> staleCandidates(String c, Instant cutoff, int limit) { return new ArrayList<>(); }
         @Override public boolean markStale(String c, UUID d, Instant cutoff, Instant now) { return false; }

@@ -11,11 +11,20 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import org.jspecify.annotations.Nullable;
 
 /** Port to the live driver state (Redis). Every mutating operation is atomic per driver. */
 public interface DriverStateStore {
 
     enum UpdateResult { APPLIED, NOT_ONLINE, OUT_OF_ORDER }
+
+    /** @param riderId set when the ping was applied to a driver on a trip: the rider to forward the position to */
+    record LocationUpdate(UpdateResult result, @Nullable UUID tripId, @Nullable UUID riderId) {
+
+        public static final LocationUpdate APPLIED = new LocationUpdate(UpdateResult.APPLIED, null, null);
+        public static final LocationUpdate NOT_ONLINE = new LocationUpdate(UpdateResult.NOT_ONLINE, null, null);
+        public static final LocationUpdate OUT_OF_ORDER = new LocationUpdate(UpdateResult.OUT_OF_ORDER, null, null);
+    }
 
     void goOnline(String cityId, UUID driverId, VehicleType vehicleType, GeoPoint position, Instant at, Duration maxShift);
 
@@ -29,7 +38,7 @@ public interface DriverStateStore {
 
     Optional<DriverState> state(String cityId, UUID driverId);
 
-    UpdateResult updateLocation(String cityId, UUID driverId, GeoPoint position, Instant receivedAt, boolean inServiceArea);
+    LocationUpdate updateLocation(String cityId, UUID driverId, GeoPoint position, Instant receivedAt, boolean inServiceArea);
 
     /** Drivers whose last ping is at or before {@code cutoff}, oldest first. */
     List<UUID> staleCandidates(String cityId, Instant cutoff, int limit);

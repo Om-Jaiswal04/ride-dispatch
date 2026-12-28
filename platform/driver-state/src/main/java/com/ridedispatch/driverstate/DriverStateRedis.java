@@ -33,6 +33,21 @@ public class DriverStateRedis {
 
     public enum UpdateResult { APPLIED, NOT_ONLINE, OUT_OF_ORDER }
 
+    /**
+     * Outcome of a ping. {@code tripId} and {@code riderId} are set when the ping was applied to a driver who is
+     * ON_TRIP: that rider is watching the car.
+     */
+    public record LocationUpdate(UpdateResult result, @Nullable UUID tripId, @Nullable UUID riderId) {
+
+        static LocationUpdate parse(String raw) {
+            if (raw.startsWith("APPLIED:")) {
+                String[] parts = raw.split(":");
+                return new LocationUpdate(UpdateResult.APPLIED, UUID.fromString(parts[1]), UUID.fromString(parts[2]));
+            }
+            return new LocationUpdate(UpdateResult.valueOf(raw), null, null);
+        }
+    }
+
     public enum GoOfflineResult { ENDED, WAS_NOT_ONLINE, REFUSED_ON_TRIP }
 
     public enum OfferOutcome { OK, UNKNOWN, NOT_YOURS, CLOSED, DRIVER_GONE }
@@ -56,7 +71,7 @@ public class DriverStateRedis {
 
     private static final RedisScript<Long> GO_ONLINE = longScript("go-online");
     private static final RedisScript<Long> GO_OFFLINE = longScript("go-offline");
-    private static final RedisScript<Long> UPDATE_LOCATION = longScript("update-location");
+    private static final RedisScript<String> UPDATE_LOCATION = stringScript("update-location");
     private static final RedisScript<Long> MARK_STALE = longScript("mark-stale");
     private static final RedisScript<Long> ACQUIRE_LEASE = longScript("acquire-lease");
     private static final RedisScript<Long> RESERVE_DRIVER = longScript("reserve-driver");
@@ -131,14 +146,14 @@ public class DriverStateRedis {
                 Instant.ofEpochMilli(Long.parseLong((String) h.get("ts"))),
                 Instant.ofEpochMilli(Long.parseLong((String) h.get("since"))),
                 uuidOrNull(h.get("offerId")),
-                uuidOrNull(h.get("tripId"))));
+                uuidOrNull(h.get("tripId")),
+                uuidOrNull(h.get("riderId"))));
     }
 
-    public UpdateResult updateLocation(String city, UUID driverId, GeoPoint position, Instant receivedAt, boolean inServiceArea) {
-        long r = Objects.requireNonNull(redis.execute(UPDATE_LOCATION, DriverKeys.driverScriptKeys(city, driverId),
+    public LocationUpdate updateLocation(String city, UUID driverId, GeoPoint position, Instant receivedAt, boolean inServiceArea) {
+        return LocationUpdate.parse(Objects.requireNonNull(redis.execute(UPDATE_LOCATION, DriverKeys.driverScriptKeys(city, driverId),
                 driverId.toString(), coordinate(position.lat()), coordinate(position.lng()), millis(receivedAt),
-                inServiceArea ? "1" : "0"));
-        return r == 1 ? UpdateResult.APPLIED : r == 0 ? UpdateResult.NOT_ONLINE : UpdateResult.OUT_OF_ORDER;
+                inServiceArea ? "1" : "0")));
     }
 
     public List<UUID> staleCandidates(String city, Instant cutoff, int limit) {
@@ -233,9 +248,10 @@ public class DriverStateRedis {
                 (String) h.get("state"), Instant.ofEpochMilli(Long.parseLong((String) h.get("expiresAt")))));
     }
 
-    public ConfirmResult confirmOnTrip(String city, UUID driverId, UUID tripId) {
+    /** @param riderId the trip's rider, who receives the driver's position until the driver is released */
+    public ConfirmResult confirmOnTrip(String city, UUID driverId, UUID tripId, UUID riderId) {
         long r = Objects.requireNonNull(redis.execute(CONFIRM_ON_TRIP, DriverKeys.driverScriptKeys(city, driverId),
-                driverId.toString(), tripId.toString()));
+                driverId.toString(), tripId.toString(), riderId.toString()));
         return r == 1 ? ConfirmResult.ON_TRIP : r == 0 ? ConfirmResult.NOT_ON_SHIFT : ConfirmResult.COMMITTED_ELSEWHERE;
     }
 

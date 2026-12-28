@@ -11,7 +11,8 @@ import org.jspecify.annotations.Nullable;
  *
  * @param offerId pending/accepted offer while OFFERED
  * @param tripId  trip of the offer (OFFERED) or the assigned trip (ON_TRIP)
+ * @param riderId the assigned trip's rider (ON_TRIP)
  */
 public record DriverState(String cityId, DriverStatus status, VehicleType vehicleType, GeoPoint position,
-        Instant lastSeen, Instant since, @Nullable UUID offerId, @Nullable UUID tripId) {
+        Instant lastSeen, Instant since, @Nullable UUID offerId, @Nullable UUID tripId, @Nullable UUID riderId) {
 }

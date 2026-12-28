@@ -319,6 +319,44 @@ class DispatchFlowIntegrationTest {
     }
 
     @Test
+    void completingTheTripReturnsTheDriverToServiceAndStopsForwardingTheirPings() throws Exception {
+        UUID driver = driverAt(300);
+        UUID trip = requestTrip();
+        dispatch.accept(driver, awaitOffer(trip, 1).offerId());
+        UUID rider = sessions.load(CITY, trip).orElseThrow().riderId();
+        assertThat(drivers.state(CITY, driver).orElseThrow().riderId()).as("recorded for location forwarding").isEqualTo(rider);
+
+        TripEvents.TripCompleted completed = new TripEvents.TripCompleted(trip, rider, driver, CITY, "182.00", "INR", clock.instant());
+        String envelope = JsonMapper.builder().build().writeValueAsString(
+                EventEnvelope.create(TripEvents.COMPLETED, 1, trip.toString(), "trip-service", completed, clock));
+        kafka.send(Topics.TRIP_EVENTS, trip.toString(), envelope).get();
+
+        await().atMost(Duration.ofSeconds(15)).until(() -> status(driver) == DriverStatus.AVAILABLE);
+        assertThat(drivers.state(CITY, driver).orElseThrow().riderId()).isNull();
+        dispatch.onTripCompleted(completed);   // redelivery is harmless
+        assertThat(status(driver)).isEqualTo(DriverStatus.AVAILABLE);
+
+        UUID next = requestTrip();
+        assertThat(awaitOffer(next, 1).driverId()).as("back in the index").isEqualTo(driver);
+    }
+
+    @Test
+    void aLateCompletionEventCannotFreeADriverFromTheirNextTrip() {
+        UUID driver = driverAt(300);
+        UUID first = requestTrip();
+        dispatch.accept(driver, awaitOffer(first, 1).offerId());
+        tripService.complete(first);
+        dispatch.onTripCompleted(new TripEvents.TripCompleted(first, UUID.randomUUID(), driver, CITY, "100.00", "INR", clock.instant()));
+        UUID second = requestTrip();
+        dispatch.accept(driver, awaitOffer(second, 1).offerId());
+
+        dispatch.onTripCompleted(new TripEvents.TripCompleted(first, UUID.randomUUID(), driver, CITY, "100.00", "INR", clock.instant()));
+
+        assertThat(status(driver)).isEqualTo(DriverStatus.ON_TRIP);
+        assertThat(drivers.state(CITY, driver).orElseThrow().tripId()).isEqualTo(second);
+    }
+
+    @Test
     void ifTripServiceRefusesTheAssignmentTheDriverIsReleased() {
         UUID driver = driverAt(300);
         UUID trip = requestTrip();

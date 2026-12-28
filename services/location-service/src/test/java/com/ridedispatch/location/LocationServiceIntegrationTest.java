@@ -28,6 +28,7 @@ import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
 import org.apache.kafka.common.serialization.StringDeserializer;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -47,6 +48,7 @@ import org.springframework.kafka.test.utils.ContainerTestUtils;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.junit.jupiter.Testcontainers;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 @Testcontainers(disabledWithoutDocker = true)
@@ -68,6 +70,11 @@ class LocationServiceIntegrationTest {
         @Bean
         NewTopic pingsTopic() {
             return new NewTopic(Topics.DRIVER_LOCATION, PARTITIONS, (short) 1);
+        }
+
+        @Bean
+        NewTopic notificationsTopic() {
+            return new NewTopic(Topics.NOTIFICATIONS, PARTITIONS, (short) 1);
         }
 
         @Bean
@@ -169,7 +176,7 @@ class LocationServiceIntegrationTest {
     @Test
     void driversCannotGoOfflineDuringATrip() {
         setAvailability(driverToken, Map.of("status", "AVAILABLE", "location", MG_ROAD));
-        new DriverStateRedis(redis).confirmOnTrip("blr", driver, UUID.randomUUID());
+        new DriverStateRedis(redis).confirmOnTrip("blr", driver, UUID.randomUUID(), UUID.randomUUID());
 
         Response offline = setAvailability(driverToken, Map.of("status", "OFFLINE"));
 
@@ -231,7 +238,31 @@ class LocationServiceIntegrationTest {
 
         await().atMost(Duration.ofSeconds(15)).untilAsserted(() ->
                 assertThat(locations.currentState(driver).orElseThrow().position().lat()).isEqualTo(12.981));
-        assertThat(deadLetterValues()).anyMatch(v -> v.contains(marker));
+        assertThat(recordValues(Topics.deadLetterOf(Topics.DRIVER_LOCATION), null)).anyMatch(v -> v.contains(marker));
+    }
+
+    @Test
+    void anOnTripDriversPingsReachTheirRiderAsDriverLocation() {
+        setAvailability(driverToken, Map.of("status", "AVAILABLE", "location", MG_ROAD));
+        UUID rider = UUID.randomUUID();
+        UUID trip = UUID.randomUUID();
+        new DriverStateRedis(redis).confirmOnTrip("blr", driver, trip, rider);
+
+        Instant at = clock.instant().plusMillis(30);
+        send(new DriverLocationPing(1, driver, 12.9820, 77.6120, 180.0, 7.5, null, at));
+
+        List<String> pushed = recordValues(Topics.NOTIFICATIONS, rider.toString());
+        assertThat(pushed).hasSize(1);
+        JsonNode notification = JSON.readTree(pushed.getFirst());
+        assertThat(notification.path("userId").asString()).isEqualTo(rider.toString());
+        JsonNode message = notification.path("message");
+        assertThat(message.path("type").asString()).isEqualTo("DRIVER_LOCATION");
+        assertThat(message.path("tripId").asString()).isEqualTo(trip.toString());
+        assertThat(message.path("driverId").asString()).isEqualTo(driver.toString());
+        assertThat(message.path("lat").asDouble()).isEqualTo(12.982);
+        assertThat(message.path("lng").asDouble()).isEqualTo(77.612);
+        assertThat(message.path("heading").asDouble()).isEqualTo(180.0);
+        assertThat(message.path("at").asString()).isEqualTo(at.toString());
     }
 
     // ------------------------------------------------------------------ stale sweeping
@@ -268,18 +299,21 @@ class LocationServiceIntegrationTest {
         }
     }
 
-    private List<String> deadLetterValues() {
+    /** Values on {@code topic} (only those with {@code key}, if given), read from the beginning for up to 10 s. */
+    private List<String> recordValues(String topic, @Nullable String key) {
         Properties props = new Properties();
         props.putAll(kafkaAdmin.getConfigurationProperties());
-        props.put(ConsumerConfig.GROUP_ID_CONFIG, "dlt-reader-" + UUID.randomUUID());
+        props.put(ConsumerConfig.GROUP_ID_CONFIG, "reader-" + UUID.randomUUID());
         props.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest");
         try (KafkaConsumer<String, String> consumer = new KafkaConsumer<>(props, new StringDeserializer(), new StringDeserializer())) {
-            consumer.subscribe(List.of(Topics.deadLetterOf(Topics.DRIVER_LOCATION)));
+            consumer.subscribe(List.of(topic));
             List<String> values = new java.util.ArrayList<>();
             long deadline = System.currentTimeMillis() + 10_000;
             while (System.currentTimeMillis() < deadline && values.isEmpty()) {
                 for (ConsumerRecord<String, String> r : consumer.poll(Duration.ofMillis(500))) {
-                    values.add(r.value());
+                    if (key == null || key.equals(r.key())) {
+                        values.add(r.value());
+                    }
                 }
             }
             return values;

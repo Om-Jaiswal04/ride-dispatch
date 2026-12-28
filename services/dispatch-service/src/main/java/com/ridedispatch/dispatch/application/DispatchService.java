@@ -65,6 +65,7 @@ public class DispatchService {
     private final Counter noDriverFound;
     private final Counter assignConflicts;
     private final Counter contentionRetries;
+    private final Counter driversReleasedOnCompletion;
 
     public DispatchService(SessionStore sessions, DriverStateRedis drivers, TripCommands trips, Notifier notifier,
             DispatchProperties properties, Clock clock, MeterRegistry meters) {
@@ -88,6 +89,10 @@ public class DispatchService {
                 .description("Accepted offers that trip-service refused (trip cancelled or driver busy)").register(meters);
         this.contentionRetries = Counter.builder("dispatch.contention.retries")
                 .description("Searches repeated because every candidate was reserved by another session meanwhile").register(meters);
+        this.driversReleasedOnCompletion = Counter.builder("dispatch.drivers.released")
+                .tag("reason", "trip_completed")
+                .description("Drivers returned to service when their trip completed")
+                .register(meters);
     }
 
     private static Counter offers(MeterRegistry meters, String outcome) {
@@ -142,7 +147,7 @@ public class DispatchService {
 
     /** trip-service is the source of truth: reflect an assignment (also resolves an earlier ambiguous timeout). */
     public void onDriverAssigned(TripEvents.TripDriverAssigned e) {
-        DriverStateRedis.ConfirmResult result = drivers.confirmOnTrip(e.cityId(), e.driverId(), e.tripId());
+        DriverStateRedis.ConfirmResult result = drivers.confirmOnTrip(e.cityId(), e.driverId(), e.tripId(), e.riderId());
         if (result == DriverStateRedis.ConfirmResult.COMMITTED_ELSEWHERE) {
             log.error("Trip {} is assigned to driver {}, who is committed to another trip in live state", e.tripId(), e.driverId());
         }
@@ -152,6 +157,16 @@ public class DispatchService {
             sessions.unschedule(e.cityId(), e.tripId());
             return null;
         });
+    }
+
+    /**
+     * The ride is over: the driver is available again (or STALE if their last ping is old). Idempotent — the script
+     * only releases a driver still ON_TRIP for this trip, so a redelivered event cannot free them from a newer one.
+     */
+    public void onTripCompleted(TripEvents.TripCompleted e) {
+        if (drivers.release(e.cityId(), e.driverId(), e.tripId(), freshCutoff(clock.instant()))) {
+            driversReleasedOnCompletion.increment();
+        }
     }
 
     // ------------------------------------------------------------------ scheduled steps
@@ -279,7 +294,7 @@ public class DispatchService {
         String city = s.cityId();
         return switch (trips.assign(s.tripId(), driver)) {
             case OK -> {
-                drivers.confirmOnTrip(city, driver, s.tripId());
+                drivers.confirmOnTrip(city, driver, s.tripId(), s.riderId());
                 sessions.save(s.with(Status.DONE, null, driver));
                 sessions.unschedule(city, s.tripId());
                 offersAccepted.increment();

@@ -43,6 +43,7 @@ class DriverOffersRedisTest {
     private final Instant fresh = t0.minusSeconds(20);    // positions after this are fresh
     private UUID driver;
     private UUID trip;
+    private UUID rider;
     private UUID offer;
 
     @BeforeAll
@@ -68,6 +69,7 @@ class DriverOffersRedisTest {
         }, true);
         driver = UUID.randomUUID();
         trip = UUID.randomUUID();
+        rider = UUID.randomUUID();
         offer = UUID.randomUUID();
         store.goOnline(CITY, driver, VehicleType.ECONOMY, MG_ROAD, t0, Duration.ofHours(12));
     }
@@ -209,17 +211,17 @@ class DriverOffersRedisTest {
         reserve(driver, offer);
         store.accept(CITY, driver, offer, t0.plusSeconds(1));
 
-        assertThat(store.confirmOnTrip(CITY, driver, trip)).isEqualTo(ConfirmResult.ON_TRIP);
-        assertThat(store.confirmOnTrip(CITY, driver, trip)).as("idempotent").isEqualTo(ConfirmResult.ON_TRIP);
+        assertThat(store.confirmOnTrip(CITY, driver, trip, rider)).isEqualTo(ConfirmResult.ON_TRIP);
+        assertThat(store.confirmOnTrip(CITY, driver, trip, rider)).as("idempotent").isEqualTo(ConfirmResult.ON_TRIP);
         assertThat(status(driver)).isEqualTo(DriverStatus.ON_TRIP);
-        assertThat(store.confirmOnTrip(CITY, driver, UUID.randomUUID())).isEqualTo(ConfirmResult.COMMITTED_ELSEWHERE);
-        assertThat(store.confirmOnTrip(CITY, UUID.randomUUID(), trip)).isEqualTo(ConfirmResult.NOT_ON_SHIFT);
+        assertThat(store.confirmOnTrip(CITY, driver, UUID.randomUUID(), rider)).isEqualTo(ConfirmResult.COMMITTED_ELSEWHERE);
+        assertThat(store.confirmOnTrip(CITY, UUID.randomUUID(), trip, rider)).isEqualTo(ConfirmResult.NOT_ON_SHIFT);
         assertThat(indexed(driver)).isFalse();
     }
 
     @Test
     void onTripDriversCannotGoOfflineAndKeepTheTripAcrossGoingOnlineAgain() {
-        store.confirmOnTrip(CITY, driver, trip);
+        store.confirmOnTrip(CITY, driver, trip, rider);
 
         assertThat(store.goOffline(CITY, driver)).isEqualTo(GoOfflineResult.REFUSED_ON_TRIP);
         assertThat(store.goOnline(CITY, driver, VehicleType.ECONOMY, MG_ROAD, t0.plusSeconds(5), Duration.ofHours(12)))
@@ -230,15 +232,32 @@ class DriverOffersRedisTest {
 
     @Test
     void pingsDuringATripMoveTheDriverButNeverReindexThem() {
-        store.confirmOnTrip(CITY, driver, trip);
+        store.confirmOnTrip(CITY, driver, trip, rider);
         store.updateLocation(CITY, driver, GeoPoint.of(12.9760, 77.6070), t0.plusSeconds(4), true);
         assertThat(store.state(CITY, driver).orElseThrow().position().lat()).isEqualTo(12.976);
         assertThat(indexed(driver)).isFalse();
     }
 
     @Test
+    void onTripPingsNameTheRiderToForwardThemToUntilTheDriverIsReleased() {
+        assertThat(store.updateLocation(CITY, driver, MG_ROAD, t0.plusSeconds(1), true))
+                .as("available: nobody to forward to").isEqualTo(new DriverStateRedis.LocationUpdate(DriverStateRedis.UpdateResult.APPLIED, null, null));
+        store.confirmOnTrip(CITY, driver, trip, rider);
+        assertThat(store.state(CITY, driver).orElseThrow().riderId()).isEqualTo(rider);
+
+        assertThat(store.updateLocation(CITY, driver, MG_ROAD, t0.plusSeconds(2), true))
+                .isEqualTo(new DriverStateRedis.LocationUpdate(DriverStateRedis.UpdateResult.APPLIED, trip, rider));
+        assertThat(store.updateLocation(CITY, driver, MG_ROAD, t0.plusSeconds(2), true).result())
+                .as("a duplicate is not forwarded").isEqualTo(DriverStateRedis.UpdateResult.OUT_OF_ORDER);
+
+        store.release(CITY, driver, trip, fresh);
+        assertThat(store.state(CITY, driver).orElseThrow().riderId()).isNull();
+        assertThat(store.updateLocation(CITY, driver, MG_ROAD, t0.plusSeconds(3), true).riderId()).isNull();
+    }
+
+    @Test
     void releaseOnlyAppliesToTheDriversOwnTrip() {
-        store.confirmOnTrip(CITY, driver, trip);
+        store.confirmOnTrip(CITY, driver, trip, rider);
 
         assertThat(store.release(CITY, driver, UUID.randomUUID(), fresh)).isFalse();
         assertThat(status(driver)).isEqualTo(DriverStatus.ON_TRIP);

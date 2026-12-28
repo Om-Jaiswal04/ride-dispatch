@@ -81,6 +81,11 @@ final class FakeTripService implements TripCommands {
         }
     }
 
+    /** The trip ended: its driver may take another (the assignment itself stays on record). */
+    synchronized void complete(UUID tripId) {
+        activeTripByDriver.values().remove(tripId);
+    }
+
     synchronized int settled() {
         return assignedDriverByTrip.size() + noDriverFound.size();
     }

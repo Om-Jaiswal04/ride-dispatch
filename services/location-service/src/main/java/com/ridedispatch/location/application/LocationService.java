@@ -36,6 +36,7 @@ public class LocationService {
     private static final double PRIVACY_ROUNDING = 1e4;
 
     private final DriverStateStore store;
+    private final RiderNotifier riders;
     private final List<CityArea> cities;
     private final LocationProperties properties;
     private final Clock clock;
@@ -45,9 +46,12 @@ public class LocationService {
     private final Counter outOfOrder;
     private final Counter tooOld;
     private final Counter superseded;
+    private final Counter forwarded;
 
-    public LocationService(DriverStateStore store, LocationProperties properties, Clock clock, MeterRegistry meters) {
+    public LocationService(DriverStateStore store, RiderNotifier riders, LocationProperties properties, Clock clock,
+            MeterRegistry meters) {
         this.store = store;
+        this.riders = riders;
         this.properties = properties;
         this.cities = properties.cityAreas();
         this.clock = clock;
@@ -60,6 +64,8 @@ public class LocationService {
         this.outOfOrder = pings(meters, "out_of_order");
         this.tooOld = pings(meters, "too_old");
         this.superseded = pings(meters, "superseded");
+        this.forwarded = Counter.builder("location.pings.forwarded")
+                .description("Pings of drivers on a trip, forwarded to their rider").register(meters);
     }
 
     private static Counter pings(MeterRegistry meters, String outcome) {
@@ -132,10 +138,16 @@ public class LocationService {
             }
             GeoPoint position = GeoPoint.of(ping.lat(), ping.lng());
             boolean inArea = city(cityId).map(c -> c.contains(position)).orElse(false);
-            switch (store.updateLocation(cityId, ping.driverId(), position, ping.receivedAt(), inArea)) {
+            DriverStateStore.LocationUpdate update = store.updateLocation(cityId, ping.driverId(), position, ping.receivedAt(), inArea);
+            switch (update.result()) {
                 case APPLIED -> {
                     appliedCount++;
                     ingestLag.record(Duration.between(ping.receivedAt(), clock.instant()).abs());
+                    if (update.riderId() != null && update.tripId() != null) {
+                        riders.driverLocation(update.riderId(), update.tripId(), ping.driverId(), position, ping.heading(),
+                                ping.receivedAt());
+                        forwarded.increment();
+                    }
                 }
                 case NOT_ONLINE -> notOnlineCount++;
                 case OUT_OF_ORDER -> outOfOrderCount++;

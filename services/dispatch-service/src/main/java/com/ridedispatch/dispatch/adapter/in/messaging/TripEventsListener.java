@@ -37,6 +37,7 @@ class TripEventsListener {
             case TripEvents.REQUESTED -> dispatch.onTripRequested(json.treeToValue(payload, TripEvents.TripRequested.class));
             case TripEvents.CANCELLED -> dispatch.onTripCancelled(json.treeToValue(payload, TripEvents.TripCancelled.class));
             case TripEvents.DRIVER_ASSIGNED -> dispatch.onDriverAssigned(json.treeToValue(payload, TripEvents.TripDriverAssigned.class));
+            case TripEvents.COMPLETED -> dispatch.onTripCompleted(json.treeToValue(payload, TripEvents.TripCompleted.class));
             case TripEvents.RETURNED_TO_SEARCHING ->
                     dispatch.onReturnedToSearching(json.treeToValue(payload, TripEvents.TripReturnedToSearching.class));
             default -> log.trace("Ignoring {} for trip {}", type, record.key());

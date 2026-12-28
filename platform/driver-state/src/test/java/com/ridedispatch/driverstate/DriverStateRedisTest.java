@@ -97,7 +97,7 @@ class DriverStateRedisTest {
 
     @Test
     void pingsNeverCreateStateForDriversNotOnShift() {
-        assertThat(store.updateLocation(CITY, driver, MG_ROAD, t0, true)).isEqualTo(DriverStateRedis.UpdateResult.NOT_ONLINE);
+        assertThat(store.updateLocation(CITY, driver, MG_ROAD, t0, true).result()).isEqualTo(DriverStateRedis.UpdateResult.NOT_ONLINE);
         assertThat(redis.hasKey(DriverKeys.driver(CITY, driver))).isFalse();
         assertThat(nearbyEconomy()).isEmpty();
     }
@@ -106,9 +106,9 @@ class DriverStateRedisTest {
     void pingsMoveTheDriverAndOutOfOrderPingsAreDropped() {
         store.goOnline(CITY, driver, VehicleType.ECONOMY, MG_ROAD, t0, SHIFT);
 
-        assertThat(store.updateLocation(CITY, driver, NEAR_MG_ROAD, t0.plusSeconds(4), true)).isEqualTo(DriverStateRedis.UpdateResult.APPLIED);
-        assertThat(store.updateLocation(CITY, driver, MG_ROAD, t0.plusSeconds(2), true)).isEqualTo(DriverStateRedis.UpdateResult.OUT_OF_ORDER);
-        assertThat(store.updateLocation(CITY, driver, MG_ROAD, t0.plusSeconds(4), true)).as("duplicate").isEqualTo(DriverStateRedis.UpdateResult.OUT_OF_ORDER);
+        assertThat(store.updateLocation(CITY, driver, NEAR_MG_ROAD, t0.plusSeconds(4), true).result()).isEqualTo(DriverStateRedis.UpdateResult.APPLIED);
+        assertThat(store.updateLocation(CITY, driver, MG_ROAD, t0.plusSeconds(2), true).result()).isEqualTo(DriverStateRedis.UpdateResult.OUT_OF_ORDER);
+        assertThat(store.updateLocation(CITY, driver, MG_ROAD, t0.plusSeconds(4), true).result()).as("duplicate").isEqualTo(DriverStateRedis.UpdateResult.OUT_OF_ORDER);
 
         GeoPoint stored = store.state(CITY, driver).orElseThrow().position();
         assertThat(stored.lat()).isCloseTo(NEAR_MG_ROAD.lat(), within(1e-9));
@@ -139,7 +139,7 @@ class DriverStateRedisTest {
         assertThat(nearbyEconomy()).isEmpty();
         assertThat(store.staleCandidates(CITY, cutoff, 100)).as("no longer a candidate").isEmpty();
 
-        assertThat(store.updateLocation(CITY, driver, MG_ROAD, t0.plusSeconds(30), true)).isEqualTo(DriverStateRedis.UpdateResult.APPLIED);
+        assertThat(store.updateLocation(CITY, driver, MG_ROAD, t0.plusSeconds(30), true).result()).isEqualTo(DriverStateRedis.UpdateResult.APPLIED);
         assertThat(store.state(CITY, driver).orElseThrow().status()).isEqualTo(DriverStatus.AVAILABLE);
         assertThat(nearbyEconomy()).hasSize(1);
     }
@@ -168,7 +168,7 @@ class DriverStateRedisTest {
         assertThat(store.state(CITY, driver)).isEmpty();
         assertThat(store.staleCandidates(CITY, t0.plusSeconds(3600), 100)).isEmpty();
         assertThat(store.availableCount(CITY, VehicleType.PREMIUM)).isZero();
-        assertThat(store.updateLocation(CITY, driver, MG_ROAD, t0.plusSeconds(5), true)).isEqualTo(DriverStateRedis.UpdateResult.NOT_ONLINE);
+        assertThat(store.updateLocation(CITY, driver, MG_ROAD, t0.plusSeconds(5), true).result()).isEqualTo(DriverStateRedis.UpdateResult.NOT_ONLINE);
     }
 
     @Test
