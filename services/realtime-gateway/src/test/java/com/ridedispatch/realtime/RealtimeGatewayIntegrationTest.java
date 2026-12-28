@@ -53,6 +53,11 @@ class RealtimeGatewayIntegrationTest {
         }
 
         @Bean
+        NewTopic tripEvents() {
+            return new NewTopic(Topics.TRIP_EVENTS, 3, (short) 1);
+        }
+
+        @Bean
         NewTopic notifications() {
             return new NewTopic(Topics.NOTIFICATIONS, 3, (short) 1);
         }
@@ -210,6 +215,91 @@ class RealtimeGatewayIntegrationTest {
         assertThat(theirs.messages.poll(1, java.util.concurrent.TimeUnit.SECONDS)).as("not someone else's").isNull();
     }
 
+    // ------------------------------------------------------------------ riders
+
+    private TestSocket connectRider(UUID rider) {
+        TestSocket socket = TestSocket.connect(URI.create("ws://localhost:" + port + "/ws/rider"), TOKENS.token(rider, "RIDER"));
+        sockets.add(socket);
+        return socket;
+    }
+
+    private void awaitListenersAndConnections(int connections) {
+        for (var container : listeners.getListenerContainers()) {
+            org.springframework.kafka.test.utils.ContainerTestUtils.waitForAssignment(container, 3);
+        }
+        await().atMost(Duration.ofSeconds(5)).until(() -> new HttpTestClient(port).get("/actuator/prometheus", null).raw().body()
+                .lines().filter(l -> l.startsWith("rd_ws_connections{"))
+                .mapToDouble(l -> Double.parseDouble(l.substring(l.lastIndexOf(' ') + 1))).sum() >= connections);
+    }
+
+    @Test
+    void theRiderSocketIsForRidersOnly() {
+        URI rider = URI.create("ws://localhost:" + port + "/ws/rider");
+        assertThatThrownBy(() -> TestSocket.connect(rider, driverToken(driver)))
+                .cause().isInstanceOf(WebSocketHandshakeException.class)
+                .satisfies(e -> assertThat(((WebSocketHandshakeException) e).getResponse().statusCode()).isEqualTo(403));
+        assertThatThrownBy(() -> TestSocket.connect(rider, null))
+                .cause().isInstanceOf(WebSocketHandshakeException.class)
+                .satisfies(e -> assertThat(((WebSocketHandshakeException) e).getResponse().statusCode()).isEqualTo(401));
+    }
+
+    @Test
+    void ridersKeepTheSocketOpenWithPingsAndMaySendNothingElse() throws Exception {
+        TestSocket socket = connectRider(UUID.randomUUID());
+        for (int i = 0; i < 6; i++) {   // 6 s of PINGs, past the 4 s idle timeout
+            socket.send("{\"type\":\"PING\"}");
+            assertThat(socket.nextMessage()).isEqualTo("{\"type\":\"PONG\"}");
+            Thread.sleep(1_000);
+        }
+        assertThat(socket.closeCode).as("still open").isNotDone();
+
+        socket.send(loc(12.97, 77.59));
+        assertThat(socket.nextMessage()).contains("UNSUPPORTED_TYPE");
+        assertThat(socket.awaitClose(Duration.ofSeconds(8))).as("idle once the PINGs stop").isEqualTo(4002);
+    }
+
+    @Test
+    void driversMayPingToo() throws Exception {
+        TestSocket socket = connect(driverToken(driver));
+        socket.send("{\"type\":\"PING\"}");
+        assertThat(socket.nextMessage()).isEqualTo("{\"type\":\"PONG\"}");
+        assertThat(pingsFor(driver, Duration.ofSeconds(1))).as("a PING is not a location").isEmpty();
+    }
+
+    @Test
+    void tripStatusChangesArePushedToTheRiderAndTheDriver() throws Exception {
+        UUID rider = UUID.randomUUID();
+        TestSocket riderSocket = connectRider(rider);
+        TestSocket driverSocket = connect(driverToken(driver));
+        TestSocket bystander = connectRider(UUID.randomUUID());
+        awaitListenersAndConnections(3);
+
+        UUID trip = UUID.randomUUID();
+        var started = new com.ridedispatch.common.events.TripEvents.TripStarted(trip, rider, driver, "blr", Instant.now());
+        kafkaTemplate.send(Topics.TRIP_EVENTS, trip.toString(), JSON.writeValueAsString(com.ridedispatch.common.events.EventEnvelope.create(
+                "TripStarted", 1, trip.toString(), "trip-service", started, java.time.Clock.systemUTC()))).get();
+
+        for (TestSocket socket : List.of(riderSocket, driverSocket)) {
+            tools.jackson.databind.JsonNode update = JSON.readTree(socket.nextMessage());
+            assertThat(update.path("type").asString()).isEqualTo("TRIP_UPDATE");
+            assertThat(update.path("tripId").asString()).isEqualTo(trip.toString());
+            assertThat(update.path("status").asString()).isEqualTo("IN_PROGRESS");
+        }
+        assertThat(bystander.messages.poll(1, java.util.concurrent.TimeUnit.SECONDS)).isNull();
+    }
+
+    @Test
+    void theAssignedDriversPositionReachesTheRider() throws Exception {
+        UUID rider = UUID.randomUUID();
+        TestSocket socket = connectRider(rider);
+        awaitListenersAndConnections(1);
+
+        kafkaTemplate.send(Topics.NOTIFICATIONS, rider.toString(), JSON.writeValueAsString(new com.ridedispatch.common.events.Notification(
+                rider, java.util.Map.of("type", "DRIVER_LOCATION", "lat", 12.98, "lng", 77.61)))).get();
+
+        assertThat(socket.nextMessage()).contains("\"type\":\"DRIVER_LOCATION\"").contains("12.98");
+    }
+
     // ------------------------------------------------------------------ protection
 
     @Test
@@ -259,6 +349,6 @@ class RealtimeGatewayIntegrationTest {
         await().atMost(Duration.ofSeconds(5)).untilAsserted(() ->
                 assertThat(http.get("/actuator/prometheus", null).raw().body()).containsPattern("rd_ws_connections\\{[^}]*\\} [1-9]"));
         assertThat(http.get("/actuator/health", null).status()).isEqualTo(200);
-        assertThat(http.get("/ws/rider", null).status()).as("unknown endpoints are closed").isIn(401, 403);
+        assertThat(http.get("/ws/admin", null).status()).as("unknown endpoints are closed").isIn(401, 403);
     }
 }

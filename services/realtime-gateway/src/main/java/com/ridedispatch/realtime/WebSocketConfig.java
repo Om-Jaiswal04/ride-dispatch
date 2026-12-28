@@ -15,8 +15,8 @@ import reactor.netty.http.server.WebsocketServerSpec;
 class WebSocketConfig {
 
     @Bean
-    HandlerMapping webSocketMapping(DriverSocketHandler driverSocketHandler) {
-        return new SimpleUrlHandlerMapping(Map.of("/ws/driver", driverSocketHandler), -1);
+    HandlerMapping webSocketMapping(DriverSocketHandler drivers, RiderSocketHandler riders) {
+        return new SimpleUrlHandlerMapping(Map.of("/ws/driver", drivers, "/ws/rider", riders), -1);
     }
 
     /** Caps the frame size: a client cannot make the server buffer large messages. */

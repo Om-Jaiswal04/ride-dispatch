@@ -57,6 +57,7 @@ class SecurityConfig {
                 .authorizeExchange(exchanges -> exchanges
                         .pathMatchers("/actuator/health/**", "/actuator/info", "/actuator/prometheus").permitAll()
                         .pathMatchers("/ws/driver").hasRole("DRIVER")
+                        .pathMatchers("/ws/rider").hasRole("RIDER")
                         .anyExchange().denyAll())
                 .oauth2ResourceServer(oauth -> oauth
                         .bearerTokenConverter(bearer)

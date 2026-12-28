@@ -21,5 +21,6 @@ foreseen in the plan get the next free number from 0013.
 | [0015](0015-bounded-concurrency-load-shedding.md) | Bound concurrency explicitly: load shedding, gateway bulkheads, client backoff | Accepted |
 | [0016](0016-service-identity-client-credentials.md) | Service identity with OAuth2 client credentials | Accepted |
 | [0017](0017-crash-safe-dispatch-scheduling.md) | Dispatch sessions in Redis with visibility-lease due queues | Accepted |
+| [0018](0018-rider-realtime-updates.md) | Rider live updates from the trip event stream and ping forwarding | Accepted |
 
 Still planned: H3 for surge (0003), Kafka backbone (0004), signed quotes (0012).

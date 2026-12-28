@@ -14,6 +14,7 @@ dependencies {
     implementation(libs.spring.boot.starter.actuator)
     runtimeOnly(libs.micrometer.registry.prometheus)
 
+    testImplementation(project(":platform:common-domain"))
     testImplementation(project(":platform:common-test"))
     testImplementation(testFixtures(project(":platform:common-jwt")))
     testImplementation(libs.awaitility)
