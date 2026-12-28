@@ -8,4 +8,6 @@ import java.util.Optional;
 public interface ServiceAreas {
 
     Optional<City> cityServing(GeoPoint point);
+
+    Optional<City> city(String id);
 }

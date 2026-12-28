@@ -67,3 +67,4 @@ rd:
           ECONOMY: { base: 40.00, per-km: 12.00, minimum: 60.00 }
           PREMIUM: { base: 80.00, per-km: 20.00, minimum: 120.00 }
           XL:      { base: 100.00, per-km: 25.00, minimum: 150.00 }
+        cancellation-fee: 50.00

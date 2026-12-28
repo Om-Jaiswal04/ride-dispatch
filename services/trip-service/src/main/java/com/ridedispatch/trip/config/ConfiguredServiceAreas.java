@@ -16,6 +16,11 @@ final class ConfiguredServiceAreas implements ServiceAreas {
     }
 
     @Override
+    public Optional<City> city(String id) {
+        return cities.stream().filter(c -> c.id().equals(id)).findFirst();
+    }
+
+    @Override
     public Optional<City> cityServing(GeoPoint point) {
         return cities.stream().filter(c -> c.serves(point)).findFirst();
     }

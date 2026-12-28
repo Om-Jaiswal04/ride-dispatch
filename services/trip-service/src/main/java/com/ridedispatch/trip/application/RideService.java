@@ -207,7 +207,8 @@ public class RideService {
                         return trip;
                     }
                     try {
-                        trip.cancelByRider(riderId, reason, clock.instant());
+                        Instant now = clock.instant();
+                        trip.cancelByRider(riderId, reason, cancellationFee(trip, now), now);
                     } catch (InvalidTransitionException e) {
                         throw new ApiException(TripErrorCode.INVALID_STATE_TRANSITION,
                                 "A ride in status " + e.current() + " can no longer be cancelled.",
@@ -220,6 +221,91 @@ public class RideService {
                 if (attempt == CANCEL_ATTEMPTS) {
                     throw new ApiException(TripErrorCode.CONCURRENT_MODIFICATION,
                             "The ride changed while cancelling. Please retry.");
+                }
+            }
+        }
+    }
+
+    /**
+     * Late-cancellation policy: free while searching and within {@code freeCancellationWindow} after a driver was
+     * assigned (they may have just started driving); the city's fee afterwards.
+     */
+    private @Nullable Money cancellationFee(Trip trip, Instant now) {
+        Instant assignedAt = trip.assignedAt();
+        if (assignedAt == null || now.isBefore(assignedAt.plus(policy.freeCancellationWindow()))) {
+            return null;
+        }
+        return serviceAreas.city(trip.cityId()).map(City::cancellationFee).filter(fee -> !fee.isZero()).orElse(null);
+    }
+
+    // ------------------------------------------------------------------ driver actions
+
+    public Trip markArrived(UUID driverId, UUID tripId) {
+        return driverCommand(driverId, tripId, trip -> trip.markDriverArrived(driverId, clock.instant()));
+    }
+
+    /**
+     * Starts the ride with the rider's code. A wrong code is persisted (attempt counting must survive the error) and
+     * then reported as {@link TripErrorCode#INVALID_START_CODE}.
+     */
+    public Trip start(UUID driverId, UUID tripId, String code) {
+        boolean[] accepted = new boolean[1];
+        Trip trip = driverCommand(driverId, tripId, t -> {
+            try {
+                accepted[0] = t.start(driverId, code, clock.instant());
+            } catch (com.ridedispatch.trip.domain.StartCodeLockedException e) {
+                throw new ApiException(TripErrorCode.START_CODE_LOCKED,
+                        "Too many wrong codes. The rider must cancel and request a new ride.");
+            }
+        });
+        if (!accepted[0]) {
+            int remaining = Trip.MAX_START_CODE_FAILURES - trip.snapshot().startCodeFailures();
+            throw new ApiException(TripErrorCode.INVALID_START_CODE, "The start code is wrong.",
+                    Map.of("remainingAttempts", remaining));
+        }
+        return trip;
+    }
+
+    /** Completes the ride; the final fare uses the actual end point (the planned dropoff if none is given). */
+    public Trip complete(UUID driverId, UUID tripId, @Nullable GeoPoint end) {
+        return driverCommand(driverId, tripId, trip -> {
+            GeoPoint actualEnd = end == null ? trip.dropoff() : end;
+            City city = serviceAreas.city(trip.cityId())
+                    .orElseThrow(() -> new IllegalStateException("unknown city " + trip.cityId()));
+            Money fare = city.fareCard(trip.vehicleType()).estimate(
+                    trip.pickup().distanceMetersTo(actualEnd) * policy.roadDistanceFactor(), trip.surgeMultiplier());
+            trip.complete(driverId, actualEnd, fare, clock.instant());
+        });
+    }
+
+    /** Before arrival: back to searching (re-dispatched). After arrival: cancelled (e.g. rider no-show). */
+    public Trip cancelByDriver(UUID driverId, UUID tripId, @Nullable String reason) {
+        return driverCommand(driverId, tripId, trip -> trip.cancelByDriver(driverId, reason, clock.instant()));
+    }
+
+    /**
+     * Runs a driver action on a trip assigned to that driver: not their trip → 404 (no existence leak); wrong status →
+     * 409; optimistic-lock conflicts are retried against fresh state.
+     */
+    private Trip driverCommand(UUID driverId, UUID tripId, java.util.function.Consumer<Trip> action) {
+        for (int attempt = 1; ; attempt++) {
+            try {
+                return Objects.requireNonNull(tx.execute(status -> {
+                    Trip trip = trips.findById(tripId).filter(t -> driverId.equals(t.driverId()))
+                            .orElseThrow(() -> rideNotFound(tripId));
+                    try {
+                        action.accept(trip);
+                    } catch (InvalidTransitionException e) {
+                        throw new ApiException(TripErrorCode.INVALID_STATE_TRANSITION,
+                                "Not possible while the ride is " + e.current() + ".",
+                                Map.of("currentStatus", e.current().name()));
+                    }
+                    store.update(trip);
+                    return trip;
+                }));
+            } catch (ConcurrentTripModificationException e) {
+                if (attempt == CANCEL_ATTEMPTS) {
+                    throw new ApiException(TripErrorCode.CONCURRENT_MODIFICATION, "The ride changed meanwhile. Please retry.");
                 }
             }
         }

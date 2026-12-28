@@ -38,10 +38,10 @@ class TripTest {
     @Test
     void happyPathThroughEveryStage() {
         Trip trip = newTrip(rider);
-        trip.assignDriver(driver, T0.plusSeconds(10));
+        trip.assignDriver(driver, "1234", T0.plusSeconds(10));
         trip.markDriverArrived(driver, T0.plusSeconds(300));
-        trip.start(driver, T0.plusSeconds(360));
-        trip.complete(driver, Money.of("162.50", "INR"), T0.plusSeconds(1500));
+        trip.start(driver, "1234", T0.plusSeconds(360));
+        trip.complete(driver, TripFixtures.KORAMANGALA_END, Money.of("162.50", "INR"), T0.plusSeconds(1500));
 
         Trip.Snapshot s = trip.snapshot();
         assertThat(s.status()).isEqualTo(TripStatus.COMPLETED);
@@ -57,27 +57,27 @@ class TripTest {
         for (int stage = 0; stage < 3; stage++) {
             Trip trip = newTrip(rider);
             if (stage >= 1) {
-                trip.assignDriver(driver, T0.plusSeconds(1));
+                trip.assignDriver(driver, "1234", T0.plusSeconds(1));
             }
             if (stage >= 2) {
                 trip.markDriverArrived(driver, T0.plusSeconds(2));
             }
-            trip.cancelByRider(rider, "  changed my mind  ", T0.plusSeconds(3));
+            trip.cancelByRider(rider, "  changed my mind  ", null, T0.plusSeconds(3));
             assertThat(trip.snapshot().cancelledBy()).isEqualTo(Actor.RIDER);
             assertThat(trip.snapshot().cancelReason()).isEqualTo("changed my mind");
         }
         Trip started = newTrip(rider);
-        started.assignDriver(driver, T0.plusSeconds(1));
+        started.assignDriver(driver, "1234", T0.plusSeconds(1));
         started.markDriverArrived(driver, T0.plusSeconds(2));
-        started.start(driver, T0.plusSeconds(3));
-        assertThatThrownBy(() -> started.cancelByRider(rider, null, T0.plusSeconds(4)))
+        started.start(driver, "1234", T0.plusSeconds(3));
+        assertThatThrownBy(() -> started.cancelByRider(rider, null, null, T0.plusSeconds(4)))
                 .isInstanceOf(InvalidTransitionException.class).hasMessageContaining("IN_PROGRESS");
     }
 
     @Test
     void driverCancellingBeforeArrivalSendsTheTripBackToSearching() {
         Trip trip = newTrip(rider);
-        trip.assignDriver(driver, T0.plusSeconds(1));
+        trip.assignDriver(driver, "1234", T0.plusSeconds(1));
 
         trip.cancelByDriver(driver, "flat tyre", T0.plusSeconds(2));
 
@@ -89,14 +89,14 @@ class TripTest {
             assertThat(t.reason()).isEqualTo("flat tyre");
         });
         UUID secondDriver = UUID.randomUUID();
-        trip.assignDriver(secondDriver, T0.plusSeconds(3));
+        trip.assignDriver(secondDriver, "1234", T0.plusSeconds(3));
         assertThat(trip.driverId()).isEqualTo(secondDriver);
     }
 
     @Test
     void driverCancellingAfterArrivalCancelsTheTrip() {
         Trip trip = newTrip(rider);
-        trip.assignDriver(driver, T0.plusSeconds(1));
+        trip.assignDriver(driver, "1234", T0.plusSeconds(1));
         trip.markDriverArrived(driver, T0.plusSeconds(2));
 
         trip.cancelByDriver(driver, "rider no-show", T0.plusSeconds(600));
@@ -109,26 +109,26 @@ class TripTest {
     @Test
     void onlyTheAssignedDriverCanActOnTheTrip() {
         Trip trip = newTrip(rider);
-        trip.assignDriver(driver, T0.plusSeconds(1));
+        trip.assignDriver(driver, "1234", T0.plusSeconds(1));
         UUID stranger = UUID.randomUUID();
         assertThatThrownBy(() -> trip.markDriverArrived(stranger, T0.plusSeconds(2))).isInstanceOf(InvalidTransitionException.class);
         assertThatThrownBy(() -> trip.cancelByDriver(stranger, null, T0.plusSeconds(2))).isInstanceOf(InvalidTransitionException.class);
-        assertThatIllegalArgumentException().isThrownBy(() -> trip.cancelByRider(stranger, null, T0.plusSeconds(2)));
+        assertThatIllegalArgumentException().isThrownBy(() -> trip.cancelByRider(stranger, null, null, T0.plusSeconds(2)));
     }
 
     @Test
     void terminalTripsRejectEveryCommand() {
         Trip trip = newTrip(rider);
         trip.noDriverFound(T0.plusSeconds(120));
-        assertThatThrownBy(() -> trip.assignDriver(driver, T0.plusSeconds(121))).isInstanceOf(InvalidTransitionException.class);
-        assertThatThrownBy(() -> trip.cancelByRider(rider, null, T0.plusSeconds(121))).isInstanceOf(InvalidTransitionException.class);
+        assertThatThrownBy(() -> trip.assignDriver(driver, "1234", T0.plusSeconds(121))).isInstanceOf(InvalidTransitionException.class);
+        assertThatThrownBy(() -> trip.cancelByRider(rider, null, null, T0.plusSeconds(121))).isInstanceOf(InvalidTransitionException.class);
         assertThat(trip.status()).isEqualTo(TripStatus.NO_DRIVER_FOUND);
     }
 
     @Test
     void timeCannotGoBackwards() {
         Trip trip = newTrip(rider);
-        assertThatIllegalArgumentException().isThrownBy(() -> trip.assignDriver(driver, T0.minusSeconds(1)))
+        assertThatIllegalArgumentException().isThrownBy(() -> trip.assignDriver(driver, "1234", T0.minusSeconds(1)))
                 .withMessageContaining("backwards");
         assertThat(trip.status()).as("a rejected command changes nothing").isEqualTo(TripStatus.SEARCHING);
     }
@@ -136,23 +136,83 @@ class TripTest {
     @Test
     void finalFareMustBeInTheTripCurrency() {
         Trip trip = newTrip(rider);
-        trip.assignDriver(driver, T0.plusSeconds(1));
+        trip.assignDriver(driver, "1234", T0.plusSeconds(1));
         trip.markDriverArrived(driver, T0.plusSeconds(2));
-        trip.start(driver, T0.plusSeconds(3));
-        assertThatIllegalArgumentException().isThrownBy(() -> trip.complete(driver, Money.of("10", "USD"), T0.plusSeconds(4)));
+        trip.start(driver, "1234", T0.plusSeconds(3));
+        assertThatIllegalArgumentException().isThrownBy(() -> trip.complete(driver, TripFixtures.KORAMANGALA_END, Money.of("10", "USD"), T0.plusSeconds(4)));
     }
 
     @Test
     void overlongCancelReasonIsRejected() {
         Trip trip = newTrip(rider);
-        assertThatIllegalArgumentException().isThrownBy(() -> trip.cancelByRider(rider, "x".repeat(201), T0.plusSeconds(1)));
+        assertThatIllegalArgumentException().isThrownBy(() -> trip.cancelByRider(rider, "x".repeat(201), null, T0.plusSeconds(1)));
+    }
+
+    @Test
+    void wrongStartCodesAreCountedAndEventuallyLockTheStart() {
+        Trip trip = newTrip(rider);
+        trip.assignDriver(driver, "4821", T0.plusSeconds(1));
+        trip.markDriverArrived(driver, T0.plusSeconds(2));
+
+        for (int i = 1; i < Trip.MAX_START_CODE_FAILURES; i++) {
+            assertThat(trip.start(driver, "0000", T0.plusSeconds(3))).isFalse();
+            assertThat(trip.snapshot().startCodeFailures()).isEqualTo(i);
+        }
+        assertThat(trip.start(driver, "4821", T0.plusSeconds(4))).as("right code before the limit").isTrue();
+        assertThat(trip.status()).isEqualTo(TripStatus.IN_PROGRESS);
+        assertThat(trip.snapshot().startCode()).as("cleared once used").isNull();
+
+        Trip locked = newTrip(rider);
+        locked.assignDriver(driver, "4821", T0.plusSeconds(1));
+        locked.markDriverArrived(driver, T0.plusSeconds(2));
+        for (int i = 0; i < Trip.MAX_START_CODE_FAILURES; i++) {
+            locked.start(driver, "0000", T0.plusSeconds(3));
+        }
+        assertThatThrownBy(() -> locked.start(driver, "4821", T0.plusSeconds(4))).isInstanceOf(StartCodeLockedException.class);
+        assertThat(locked.status()).isEqualTo(TripStatus.DRIVER_ARRIVED);
+    }
+
+    @Test
+    void theStartCodeExistsOnlyWhileWaitingForPickup() {
+        Trip trip = newTrip(rider);
+        assertThatIllegalArgumentException().isThrownBy(() -> trip.assignDriver(driver, "12a4", T0.plusSeconds(1)));
+        trip.assignDriver(driver, "1234", T0.plusSeconds(1));
+        assertThat(trip.snapshot().startCode()).isEqualTo("1234");
+        assertThat(trip.snapshot().toString()).doesNotContain("1234");
+
+        trip.cancelByDriver(driver, "car trouble", T0.plusSeconds(2));
+        assertThat(trip.snapshot().startCode()).as("re-dispatch invalidates the old code").isNull();
+        assertThatThrownBy(() -> trip.start(driver, "1234", T0.plusSeconds(3))).isInstanceOf(InvalidTransitionException.class);
+    }
+
+    @Test
+    void aCancellationFeeOnlyAppliesToARiderCancellingAfterAssignment() {
+        Trip searching = newTrip(rider);
+        assertThatIllegalArgumentException().isThrownBy(() ->
+                searching.cancelByRider(rider, null, Money.of("50", "INR"), T0.plusSeconds(1)));
+
+        Trip assigned = newTrip(rider);
+        assigned.assignDriver(driver, "1234", T0.plusSeconds(1));
+        assertThatIllegalArgumentException().isThrownBy(() -> assigned.cancelByRider(rider, null, Money.of("5", "USD"), T0.plusSeconds(200)));
+        assigned.cancelByRider(rider, null, Money.of("50", "INR"), T0.plusSeconds(200));
+        assertThat(assigned.snapshot().cancellationFee()).isEqualTo(Money.of("50.00", "INR"));
+    }
+
+    @Test
+    void completionRecordsWhereTheRideEnded() {
+        Trip trip = newTrip(rider);
+        trip.assignDriver(driver, "1234", T0.plusSeconds(1));
+        trip.markDriverArrived(driver, T0.plusSeconds(2));
+        trip.start(driver, "1234", T0.plusSeconds(3));
+        trip.complete(driver, KORAMANGALA, Money.of("120", "INR"), T0.plusSeconds(900));
+        assertThat(trip.snapshot().endLocation()).isEqualTo(KORAMANGALA);
     }
 
     @Test
     void restoringAnInconsistentSnapshotFailsFast() {
         Trip.Snapshot assignedWithoutDriver = new Trip.Snapshot(UUID.randomUUID(), rider, "blr", VehicleType.ECONOMY,
                 MG_ROAD, KORAMANGALA, Money.of("150", "INR"), new BigDecimal("1.00"), T0, 3, TripStatus.DRIVER_ASSIGNED,
-                null, null, T0, null, null, null, null, null, null);
+                null, null, T0, null, null, null, null, null, null, null, 0, null, null);
         assertThatIllegalStateException().isThrownBy(() -> Trip.restore(assignedWithoutDriver))
                 .withMessageContaining("requires a driver");
     }
@@ -163,7 +223,7 @@ class TripTest {
         Trip.Snapshot stored = original.snapshot();
         Trip.Snapshot atVersion7 = new Trip.Snapshot(stored.id(), stored.riderId(), stored.cityId(), stored.vehicleType(),
                 stored.pickup(), stored.dropoff(), stored.estimatedFare(), stored.surgeMultiplier(), stored.requestedAt(),
-                7, stored.status(), null, null, null, null, null, null, null, null, null);
+                7, stored.status(), null, null, null, null, null, null, null, null, null, null, 0, null, null);
         Trip restored = Trip.restore(atVersion7);
         assertThat(restored.pendingTransitions()).isEmpty();
         assertThat(restored.version()).isEqualTo(7);

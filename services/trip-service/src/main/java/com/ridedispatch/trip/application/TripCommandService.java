@@ -55,7 +55,7 @@ public class TripCommandService {
             if (trip.status() != TripStatus.SEARCHING) {
                 throw notAssignable(trip);
             }
-            trip.assignDriver(driverId, clock.instant());
+            trip.assignDriver(driverId, newStartCode(), clock.instant());
             try {
                 store.update(trip);
             } catch (ActiveTripConflictException e) {
@@ -96,6 +96,13 @@ public class TripCommandService {
             }
         }
         return closed;
+    }
+
+    private static final java.security.SecureRandom RANDOM = new java.security.SecureRandom();
+
+    /** 4 random digits; unguessable within the attempt limit (5 tries of 10,000). */
+    static String newStartCode() {
+        return String.format("%04d", RANDOM.nextInt(10_000));
     }
 
     private Trip withRetries(UUID tripId, Function<Trip, Trip> command) {

@@ -58,12 +58,14 @@ class PricingAndAreaTest {
     void cityRequiresAFareCardForEveryVehicleTypeInItsCurrency() {
         BoundingBox box = new BoundingBox(12.80, 77.40, 13.20, 77.85);
         Currency inr = Currency.getInstance("INR");
-        assertThatIllegalArgumentException().isThrownBy(() -> new City("blr", inr, box, Map.of(VehicleType.ECONOMY, ECONOMY)))
+        assertThatIllegalArgumentException().isThrownBy(() -> new City("blr", inr, box, Map.of(VehicleType.ECONOMY, ECONOMY), Money.of("50", "INR")))
                 .withMessageContaining("no fare card");
         FareCard usd = new FareCard(Money.of("1", "USD"), Money.of("1", "USD"), Money.of("1", "USD"));
         assertThatIllegalArgumentException().isThrownBy(() -> new City("blr", inr, box,
-                Map.of(VehicleType.ECONOMY, ECONOMY, VehicleType.PREMIUM, ECONOMY, VehicleType.XL, usd)));
+                Map.of(VehicleType.ECONOMY, ECONOMY, VehicleType.PREMIUM, ECONOMY, VehicleType.XL, usd), Money.of("50", "INR")));
         assertThatIllegalArgumentException().isThrownBy(() -> new City("BLR!", inr, box,
-                Map.of(VehicleType.ECONOMY, ECONOMY, VehicleType.PREMIUM, ECONOMY, VehicleType.XL, ECONOMY)));
+                Map.of(VehicleType.ECONOMY, ECONOMY, VehicleType.PREMIUM, ECONOMY, VehicleType.XL, ECONOMY), Money.of("50", "INR")));
+        assertThatIllegalArgumentException().as("fee in another currency").isThrownBy(() -> new City("blr", inr, box,
+                Map.of(VehicleType.ECONOMY, ECONOMY, VehicleType.PREMIUM, ECONOMY, VehicleType.XL, ECONOMY), Money.of("5", "USD")));
     }
 }

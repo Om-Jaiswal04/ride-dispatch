@@ -3,6 +3,7 @@ package com.ridedispatch.trip.domain;
 import com.ridedispatch.common.domain.BoundingBox;
 
 import com.ridedispatch.common.domain.GeoPoint;
+import com.ridedispatch.common.domain.Money;
 import com.ridedispatch.common.domain.VehicleType;
 import java.util.Currency;
 import java.util.EnumMap;
@@ -10,8 +11,10 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 
-/** A served city: its area, its currency and a fare card per vehicle type. */
-public record City(String id, Currency currency, BoundingBox bounds, Map<VehicleType, FareCard> fareCards) {
+/**
+ * A served city: its area, its currency, a fare card per vehicle type and the late-cancellation fee.
+ */
+public record City(String id, Currency currency, BoundingBox bounds, Map<VehicleType, FareCard> fareCards, Money cancellationFee) {
 
     public City {
         Objects.requireNonNull(id, "id");
@@ -32,6 +35,10 @@ public record City(String id, Currency currency, BoundingBox bounds, Map<Vehicle
             }
         }
         fareCards = Map.copyOf(copy);
+        Objects.requireNonNull(cancellationFee, "cancellationFee");
+        if (!cancellationFee.currency().equals(currency) || cancellationFee.isNegative()) {
+            throw new IllegalArgumentException("city " + id + " cancellation fee must be a non-negative amount in " + currency);
+        }
     }
 
     public boolean serves(GeoPoint point) {

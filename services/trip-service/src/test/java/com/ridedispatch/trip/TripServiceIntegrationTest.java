@@ -229,8 +229,8 @@ class TripServiceIntegrationTest extends AbstractTripServiceIntegrationTest {
         inTx(() -> {
             Trip trip = trips.findById(tripId).orElseThrow();
             trip.markDriverArrived(driver, clock.instant());
-            trip.start(driver, clock.instant());
-            trip.complete(driver, Money.of("150.00", "INR"), clock.instant());
+            trip.start(driver, "1234", clock.instant());
+            trip.complete(driver, GeoPoint.of(12.9352, 77.6245), Money.of("150.00", "INR"), clock.instant());
             trips.update(trip);
         });
 
@@ -318,10 +318,10 @@ class TripServiceIntegrationTest extends AbstractTripServiceIntegrationTest {
         Trip copyA = trips.findById(tripId).orElseThrow();
         Trip copyB = trips.findById(tripId).orElseThrow();
 
-        copyA.cancelByRider(rider, "first writer", clock.instant());
+        copyA.cancelByRider(rider, "first writer", null, clock.instant());
         inTx(() -> trips.update(copyA));
 
-        copyB.assignDriver(UUID.randomUUID(), clock.instant());
+        copyB.assignDriver(UUID.randomUUID(), "1234", clock.instant());
         assertThatThrownBy(() -> inTx(() -> trips.update(copyB))).isInstanceOf(ConcurrentTripModificationException.class);
         assertThat(trips.findById(tripId).orElseThrow().snapshot().cancelReason()).isEqualTo("first writer");
     }
@@ -351,7 +351,7 @@ class TripServiceIntegrationTest extends AbstractTripServiceIntegrationTest {
     private void assign(UUID tripId, UUID driver) {
         inTx(() -> {
             Trip trip = trips.findById(tripId).orElseThrow();
-            trip.assignDriver(driver, clock.instant());
+            trip.assignDriver(driver, "1234", clock.instant());
             trips.update(trip);
         });
     }

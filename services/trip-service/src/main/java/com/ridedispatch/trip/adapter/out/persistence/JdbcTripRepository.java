@@ -36,7 +36,8 @@ class JdbcTripRepository implements TripRepository {
     private static final String COLUMNS = """
             id, rider_id, driver_id, city_id, vehicle_type, status, pickup_lat, pickup_lng, dropoff_lat, dropoff_lng,
             currency, estimated_fare, surge_multiplier, final_fare, requested_at, assigned_at, arrived_at, started_at,
-            completed_at, cancelled_at, cancelled_by, cancel_reason, version""";
+            completed_at, cancelled_at, cancelled_by, cancel_reason, version, start_code, start_code_failures,
+            cancellation_fee, end_lat, end_lng""";
 
     private static final String ACTIVE = "('SEARCHING', 'DRIVER_ASSIGNED', 'DRIVER_ARRIVED', 'IN_PROGRESS')";
 
@@ -53,7 +54,8 @@ class JdbcTripRepository implements TripRepository {
             jdbc.sql("INSERT INTO trips (" + COLUMNS + ", updated_at) VALUES (:id, :riderId, :driverId, :cityId, "
                             + ":vehicleType, :status, :pickupLat, :pickupLng, :dropoffLat, :dropoffLng, :currency, "
                             + ":estimatedFare, :surge, :finalFare, :requestedAt, :assignedAt, :arrivedAt, :startedAt, "
-                            + ":completedAt, :cancelledAt, :cancelledBy, :cancelReason, 0, :updatedAt)")
+                            + ":completedAt, :cancelledAt, :cancelledBy, :cancelReason, 0, :startCode, :startCodeFailures, "
+                            + ":cancellationFee, :endLat, :endLng, :updatedAt)")
                     .paramSource(params(s).addValue("updatedAt", utc(s.requestedAt())))
                     .update();
         } catch (DuplicateKeyException e) {
@@ -66,20 +68,21 @@ class JdbcTripRepository implements TripRepository {
     public void update(Trip trip) {
         Trip.Snapshot s = trip.snapshot();
         List<TripTransition> transitions = trip.pendingTransitions();
-        if (transitions.isEmpty()) {
-            return;
-        }
         int updated;
         try {
             updated = jdbc.sql("""
                             UPDATE trips SET status = :status, driver_id = :driverId, final_fare = :finalFare,
                                    assigned_at = :assignedAt, arrived_at = :arrivedAt, started_at = :startedAt,
                                    completed_at = :completedAt, cancelled_at = :cancelledAt, cancelled_by = :cancelledBy,
-                                   cancel_reason = :cancelReason, version = version + 1, updated_at = :updatedAt
+                                   cancel_reason = :cancelReason, start_code = :startCode,
+                                   start_code_failures = :startCodeFailures, cancellation_fee = :cancellationFee,
+                                   end_lat = :endLat, end_lng = :endLng,
+                                   version = version + 1, updated_at = COALESCE(:updatedAt, now())
                              WHERE id = :id AND version = :version""")
                     .paramSource(params(s)
                             .addValue("version", s.version())
-                            .addValue("updatedAt", utc(transitions.getLast().occurredAt())))
+                            // State can change without a transition (a wrong start code is counted): still versioned.
+                            .addValue("updatedAt", transitions.isEmpty() ? null : utc(transitions.getLast().occurredAt())))
                     .update();
         } catch (DuplicateKeyException e) {
             throw translate(e);
@@ -173,13 +176,21 @@ class JdbcTripRepository implements TripRepository {
                 .addValue("completedAt", utcOrNull(s.completedAt()))
                 .addValue("cancelledAt", utcOrNull(s.cancelledAt()))
                 .addValue("cancelledBy", s.cancelledBy() == null ? null : s.cancelledBy().name())
-                .addValue("cancelReason", s.cancelReason());
+                .addValue("cancelReason", s.cancelReason())
+                .addValue("startCode", s.startCode())
+                .addValue("startCodeFailures", s.startCodeFailures())
+                .addValue("cancellationFee", s.cancellationFee() == null ? null : s.cancellationFee().amount())
+                .addValue("endLat", s.endLocation() == null ? null : s.endLocation().lat())
+                .addValue("endLng", s.endLocation() == null ? null : s.endLocation().lng());
     }
 
     private static Trip map(ResultSet rs, int row) throws SQLException {
         Currency currency = Currency.getInstance(rs.getString("currency"));
         BigDecimal finalFare = rs.getBigDecimal("final_fare");
         String cancelledBy = rs.getString("cancelled_by");
+        BigDecimal fee = rs.getBigDecimal("cancellation_fee");
+        Double endLat = rs.getObject("end_lat", Double.class);
+        Double endLng = rs.getObject("end_lng", Double.class);
         return Trip.restore(new Trip.Snapshot(
                 rs.getObject("id", UUID.class),
                 rs.getObject("rider_id", UUID.class),
@@ -200,7 +211,11 @@ class JdbcTripRepository implements TripRepository {
                 instantOrNull(rs, "completed_at"),
                 instantOrNull(rs, "cancelled_at"),
                 cancelledBy == null ? null : Actor.valueOf(cancelledBy),
-                rs.getString("cancel_reason")));
+                rs.getString("cancel_reason"),
+                rs.getString("start_code"),
+                rs.getInt("start_code_failures"),
+                fee == null ? null : Money.of(fee, currency),
+                endLat == null || endLng == null ? null : GeoPoint.of(endLat, endLng)));
     }
 
     private static Instant instant(ResultSet rs, String column) throws SQLException {

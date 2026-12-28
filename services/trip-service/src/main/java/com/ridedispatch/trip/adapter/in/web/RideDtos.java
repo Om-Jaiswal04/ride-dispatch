@@ -40,6 +40,12 @@ final class RideDtos {
     record CancelRideRequest(@Nullable @Size(max = Trip.MAX_REASON_LENGTH) String reason) {
     }
 
+    record StartRideRequest(@NotNull @jakarta.validation.constraints.Pattern(regexp = "[0-9]{4}", message = "must be 4 digits") String code) {
+    }
+
+    record CompleteRideRequest(@Nullable @Valid LocationDto end) {
+    }
+
     /** Amounts are strings so no client parses money into a binary floating-point number. */
     record MoneyDto(String amount, String currency) {
 
@@ -68,15 +74,27 @@ final class RideDtos {
             @Nullable Instant completedAt,
             @Nullable Instant cancelledAt,
             @Nullable String cancelledBy,
-            @Nullable String cancelReason) {
+            @Nullable String cancelReason,
+            @Nullable MoneyDto cancellationFee,
+            @Nullable LocationDto end,
+            @Nullable String startCode) {
 
+        /** Driver/other views: never include the start code. */
         static RideResponse of(Trip trip) {
+            return of(trip, false);
+        }
+
+        /** @param forRider the rider's own view includes the start code they give the driver */
+        static RideResponse of(Trip trip, boolean forRider) {
             Trip.Snapshot s = trip.snapshot();
             return new RideResponse(s.id(), s.status().name(), s.riderId(), s.driverId(), s.cityId(), s.vehicleType(),
                     LocationDto.of(s.pickup()), LocationDto.of(s.dropoff()), MoneyDto.of(s.estimatedFare()),
                     s.surgeMultiplier().toPlainString(), s.finalFare() == null ? null : MoneyDto.of(s.finalFare()),
                     s.requestedAt(), s.assignedAt(), s.arrivedAt(), s.startedAt(), s.completedAt(), s.cancelledAt(),
-                    s.cancelledBy() == null ? null : s.cancelledBy().name(), s.cancelReason());
+                    s.cancelledBy() == null ? null : s.cancelledBy().name(), s.cancelReason(),
+                    s.cancellationFee() == null ? null : MoneyDto.of(s.cancellationFee()),
+                    s.endLocation() == null ? null : LocationDto.of(s.endLocation()),
+                    forRider ? s.startCode() : null);
         }
     }
 

@@ -20,7 +20,8 @@ import net.jqwik.api.Provide;
 class TripStateMachinePropertiesTest {
 
     enum Command {
-        ASSIGN, ASSIGN_OTHER, ARRIVE, ARRIVE_WRONG_DRIVER, START, COMPLETE, RIDER_CANCEL, DRIVER_CANCEL, NO_DRIVER_FOUND
+        ASSIGN, ASSIGN_OTHER, ARRIVE, ARRIVE_WRONG_DRIVER, START, START_WRONG_CODE, COMPLETE, RIDER_CANCEL, DRIVER_CANCEL,
+        NO_DRIVER_FOUND
     }
 
     private static final UUID RIDER = UUID.randomUUID();
@@ -42,7 +43,7 @@ class TripStateMachinePropertiesTest {
             try {
                 apply(trip, command, now, lastAssigned);
                 accepted = true;
-            } catch (InvalidTransitionException | IllegalArgumentException rejected) {
+            } catch (InvalidTransitionException | IllegalArgumentException | StartCodeLockedException rejected) {
                 accepted = false;
             }
 
@@ -54,7 +55,15 @@ class TripStateMachinePropertiesTest {
                     lastAssigned = trip.driverId();
                 }
             } else {
-                assertThat(trip.snapshot()).as("a rejected %s must not change state", command).isEqualTo(before);
+                Trip.Snapshot after = trip.snapshot();
+                if (command == Command.START_WRONG_CODE) {
+                    // The one intended side effect of a rejection: a wrong code is counted (at most once, never past the limit).
+                    assertThat(after.startCodeFailures() - before.startCodeFailures()).isBetween(0, 1);
+                    assertThat(after.startCodeFailures()).isLessThanOrEqualTo(Trip.MAX_START_CODE_FAILURES);
+                    assertThat(withFailures(after, before.startCodeFailures())).as("nothing else changes").isEqualTo(before);
+                } else {
+                    assertThat(after).as("a rejected %s must not change state", command).isEqualTo(before);
+                }
                 assertThat(trip.pendingTransitions()).hasSize(transitionsBefore);
             }
             if (previous.isTerminal()) {
@@ -69,16 +78,31 @@ class TripStateMachinePropertiesTest {
     private static void apply(Trip trip, Command command, Instant now, UUID lastAssigned) {
         UUID assigned = trip.driverId() != null ? trip.driverId() : (lastAssigned != null ? lastAssigned : DRIVER_A);
         switch (command) {
-            case ASSIGN -> trip.assignDriver(DRIVER_A, now);
-            case ASSIGN_OTHER -> trip.assignDriver(DRIVER_B, now);
+            case ASSIGN -> trip.assignDriver(DRIVER_A, "1234", now);
+            case ASSIGN_OTHER -> trip.assignDriver(DRIVER_B, "1234", now);
             case ARRIVE -> trip.markDriverArrived(assigned, now);
             case ARRIVE_WRONG_DRIVER -> trip.markDriverArrived(UUID.randomUUID(), now);
-            case START -> trip.start(assigned, now);
-            case COMPLETE -> trip.complete(assigned, Money.of("200.00", "INR"), now);
-            case RIDER_CANCEL -> trip.cancelByRider(RIDER, "reason", now);
+            case START -> {
+                if (!trip.start(assigned, "1234", now)) {
+                    throw new IllegalArgumentException("start refused");
+                }
+            }
+            case START_WRONG_CODE -> {
+                trip.start(assigned, "9999", now);   // counted, never starts
+                throw new IllegalArgumentException("wrong code");
+            }
+            case COMPLETE -> trip.complete(assigned, TripFixtures.KORAMANGALA_END, Money.of("200.00", "INR"), now);
+            case RIDER_CANCEL -> trip.cancelByRider(RIDER, "reason", null, now);
             case DRIVER_CANCEL -> trip.cancelByDriver(assigned, "reason", now);
             case NO_DRIVER_FOUND -> trip.noDriverFound(now);
         }
+    }
+
+    private static Trip.Snapshot withFailures(Trip.Snapshot s, int failures) {
+        return new Trip.Snapshot(s.id(), s.riderId(), s.cityId(), s.vehicleType(), s.pickup(), s.dropoff(), s.estimatedFare(),
+                s.surgeMultiplier(), s.requestedAt(), s.version(), s.status(), s.driverId(), s.finalFare(), s.assignedAt(),
+                s.arrivedAt(), s.startedAt(), s.completedAt(), s.cancelledAt(), s.cancelledBy(), s.cancelReason(),
+                s.startCode(), failures, s.cancellationFee(), s.endLocation());
     }
 
     private static void checkInvariants(Trip trip) {
@@ -111,6 +135,7 @@ class TripStateMachinePropertiesTest {
                         net.jqwik.api.Tuple.of(4, Arbitraries.just(Command.ARRIVE)),
                         net.jqwik.api.Tuple.of(1, Arbitraries.just(Command.ARRIVE_WRONG_DRIVER)),
                         net.jqwik.api.Tuple.of(4, Arbitraries.just(Command.START)),
+                        net.jqwik.api.Tuple.of(1, Arbitraries.just(Command.START_WRONG_CODE)),
                         net.jqwik.api.Tuple.of(3, Arbitraries.just(Command.COMPLETE)),
                         net.jqwik.api.Tuple.of(2, Arbitraries.just(Command.RIDER_CANCEL)),
                         net.jqwik.api.Tuple.of(2, Arbitraries.just(Command.DRIVER_CANCEL)),

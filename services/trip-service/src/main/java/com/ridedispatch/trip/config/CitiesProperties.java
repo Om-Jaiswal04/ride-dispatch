@@ -16,7 +16,8 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 @ConfigurationProperties("rd.trips")
 record CitiesProperties(List<CityProperties> cities) {
 
-    record CityProperties(String id, String currency, BoundsProperties bounds, Map<VehicleType, FareCardProperties> fareCards) {
+    record CityProperties(String id, String currency, BoundsProperties bounds, Map<VehicleType, FareCardProperties> fareCards,
+            BigDecimal cancellationFee) {
     }
 
     record BoundsProperties(double minLat, double minLng, double maxLat, double maxLng) {
@@ -51,7 +52,11 @@ record CitiesProperties(List<CityProperties> cities) {
         p.fareCards().forEach((type, card) -> cards.put(type, new FareCard(
                 Money.of(card.base(), currency), Money.of(card.perKm(), currency), Money.of(card.minimum(), currency))));
         BoundsProperties b = p.bounds();
-        return new City(p.id(), currency, new BoundingBox(b.minLat(), b.minLng(), b.maxLat(), b.maxLng()), cards);
+        if (p.cancellationFee() == null) {
+            throw new IllegalStateException("city " + p.id() + " needs a cancellation-fee");
+        }
+        return new City(p.id(), currency, new BoundingBox(b.minLat(), b.minLng(), b.maxLat(), b.maxLng()), cards,
+                Money.of(p.cancellationFee(), currency));
     }
 
     private static boolean overlap(BoundingBox a, BoundingBox b) {

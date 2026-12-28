@@ -15,7 +15,9 @@ public enum TripErrorCode implements ErrorCode {
     INVALID_IDEMPOTENCY_KEY(HttpStatus.BAD_REQUEST, "Invalid idempotency key"),
     INVALID_CURSOR(HttpStatus.BAD_REQUEST, "Invalid cursor"),
     DRIVER_BUSY(HttpStatus.CONFLICT, "Driver busy"),
-    TRIP_NOT_ASSIGNABLE(HttpStatus.CONFLICT, "Trip not assignable");
+    TRIP_NOT_ASSIGNABLE(HttpStatus.CONFLICT, "Trip not assignable"),
+    INVALID_START_CODE(HttpStatus.UNPROCESSABLE_CONTENT, "Invalid start code"),
+    START_CODE_LOCKED(HttpStatus.CONFLICT, "Start code locked");
 
     private final HttpStatus status;
     private final String title;

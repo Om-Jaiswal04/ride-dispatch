@@ -1,8 +1,13 @@
 package com.ridedispatch.trip.adapter.in.web;
 
+import com.ridedispatch.common.domain.GeoPoint;
+import com.ridedispatch.common.domain.Role;
 import com.ridedispatch.common.security.AuthenticatedUser;
+import com.ridedispatch.trip.domain.Trip;
 import com.ridedispatch.trip.adapter.in.web.RideDtos.CancelRideRequest;
+import com.ridedispatch.trip.adapter.in.web.RideDtos.CompleteRideRequest;
 import com.ridedispatch.trip.adapter.in.web.RideDtos.RequestRideRequest;
+import com.ridedispatch.trip.adapter.in.web.RideDtos.StartRideRequest;
 import com.ridedispatch.trip.adapter.in.web.RideDtos.RidePage;
 import com.ridedispatch.trip.adapter.in.web.RideDtos.RideResponse;
 import com.ridedispatch.trip.application.RideService;
@@ -56,17 +61,44 @@ class RideController {
 
     @GetMapping("/api/v1/rides/{rideId}")
     RideResponse getRide(@PathVariable UUID rideId, AuthenticatedUser caller) {
-        return RideResponse.of(rides.getRide(caller.id(), rideId));
+        Trip trip = rides.getRide(caller.id(), rideId);
+        return RideResponse.of(trip, trip.riderId().equals(caller.id()));
     }
 
+    /** Rider: cancel (a late cancellation carries the city's fee). Driver: hand the ride back / report a no-show. */
     @PostMapping("/api/v1/rides/{rideId}/cancel")
-    @PreAuthorize("hasRole('RIDER')")
+    @PreAuthorize("hasAnyRole('RIDER', 'DRIVER')")
     RideResponse cancel(
             @PathVariable UUID rideId,
             @Valid @RequestBody(required = false) @Nullable CancelRideRequest request,
-            AuthenticatedUser rider) {
+            AuthenticatedUser caller) {
         String reason = request == null ? null : request.reason();
-        return RideResponse.of(rides.cancelByRider(rider.id(), rideId, reason));
+        if (caller.hasRole(Role.DRIVER)) {
+            return RideResponse.of(rides.cancelByDriver(caller.id(), rideId, reason));
+        }
+        return RideResponse.of(rides.cancelByRider(caller.id(), rideId, reason), true);
+    }
+
+    @PostMapping("/api/v1/rides/{rideId}/arrived")
+    @PreAuthorize("hasRole('DRIVER')")
+    RideResponse arrived(@PathVariable UUID rideId, AuthenticatedUser driver) {
+        return RideResponse.of(rides.markArrived(driver.id(), rideId));
+    }
+
+    @PostMapping("/api/v1/rides/{rideId}/start")
+    @PreAuthorize("hasRole('DRIVER')")
+    RideResponse start(@PathVariable UUID rideId, @Valid @RequestBody StartRideRequest request, AuthenticatedUser driver) {
+        return RideResponse.of(rides.start(driver.id(), rideId, request.code()));
+    }
+
+    @PostMapping("/api/v1/rides/{rideId}/complete")
+    @PreAuthorize("hasRole('DRIVER')")
+    RideResponse complete(
+            @PathVariable UUID rideId,
+            @Valid @RequestBody(required = false) @Nullable CompleteRideRequest request,
+            AuthenticatedUser driver) {
+        GeoPoint end = request == null || request.end() == null ? null : request.end().toGeoPoint();
+        return RideResponse.of(rides.complete(driver.id(), rideId, end));
     }
 
     @GetMapping("/api/v1/riders/me/rides")
