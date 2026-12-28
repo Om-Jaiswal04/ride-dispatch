@@ -6,7 +6,7 @@ import com.ridedispatch.common.domain.GeoPoint;
 import com.ridedispatch.common.domain.Money;
 import com.ridedispatch.common.events.Topics;
 import com.ridedispatch.common.test.HttpTestClient.Response;
-import com.ridedispatch.trip.domain.FareCard;
+import com.ridedispatch.common.domain.VehicleType;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -73,8 +73,7 @@ class TripLifecycleIntegrationTest extends AbstractTripServiceIntegrationTest {
         Response completed = driverPost(trip, "complete", Map.of("end", end));
         assertThat(completed.text("status")).isEqualTo("COMPLETED");
         double meters = GeoPoint.of(12.9756, 77.6066).distanceMetersTo(GeoPoint.of(12.93, 77.63));
-        Money expected = new FareCard(Money.of("40.00", "INR"), Money.of("12.00", "INR"), Money.of("60.00", "INR"))
-                .estimate(meters * 1.35, new BigDecimal("1.00"));
+        Money expected = FARE_CARDS.get(VehicleType.ECONOMY).fare(meters, new BigDecimal("1.00"));
         assertThat(completed.body().path("finalFare").path("amount").asString()).isEqualTo(expected.amount().toPlainString());
         assertThat(completed.body().path("end").path("lat").asDouble()).isEqualTo(12.93);
 

@@ -1,6 +1,7 @@
 package com.ridedispatch.trip.config;
 
 import com.ridedispatch.common.domain.Clocks;
+import com.ridedispatch.quote.QuoteCodec;
 import com.ridedispatch.trip.adapter.out.messaging.OutboxRelay;
 import com.ridedispatch.trip.application.RideService;
 import com.ridedispatch.trip.application.TripCommandService;
@@ -17,12 +18,17 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.scheduling.annotation.Scheduled;
 
 @Configuration(proxyBeanMethods = false)
-@EnableConfigurationProperties({TripPolicy.class, CitiesProperties.class})
+@EnableConfigurationProperties({TripPolicy.class, CitiesProperties.class, QuoteSigningProperties.class})
 class TripConfiguration {
 
     @Bean
     ServiceAreas serviceAreas(CitiesProperties properties) {
         return new ConfiguredServiceAreas(properties.toCities());
+    }
+
+    @Bean
+    QuoteCodec quoteCodec(QuoteSigningProperties signing) {
+        return new QuoteCodec(signing.quoteKeys());
     }
 
     @Bean

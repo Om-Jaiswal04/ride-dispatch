@@ -5,6 +5,9 @@ import com.ridedispatch.common.domain.Ids;
 import com.ridedispatch.common.domain.Money;
 import com.ridedispatch.common.domain.VehicleType;
 import com.ridedispatch.common.web.error.ApiException;
+import com.ridedispatch.quote.InvalidQuoteException;
+import com.ridedispatch.quote.Quote;
+import com.ridedispatch.quote.QuoteCodec;
 import com.ridedispatch.trip.domain.City;
 import com.ridedispatch.trip.domain.InvalidTransitionException;
 import com.ridedispatch.trip.domain.Trip;
@@ -39,7 +42,13 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Service
 public class RideService {
 
-    public record RequestRideCommand(UUID riderId, String idempotencyKey, GeoPoint pickup, GeoPoint dropoff, VehicleType vehicleType) {
+    /** @param quote the signed quote token from pricing-service ({@code POST /api/v1/quotes}) */
+    public record RequestRideCommand(UUID riderId, String idempotencyKey, String quote) {
+
+        @Override
+        public String toString() {
+            return "RequestRideCommand[riderId=" + riderId + ", idempotencyKey=" + idempotencyKey + "]";
+        }
     }
 
     /** @param replayed {@code true} when an earlier request with the same Idempotency-Key created the trip */
@@ -52,7 +61,6 @@ public class RideService {
 
     public static final int MAX_PAGE_SIZE = 100;
     private static final Pattern IDEMPOTENCY_KEY = Pattern.compile("[A-Za-z0-9_\\-:.]{8,64}");
-    private static final BigDecimal NO_SURGE = new BigDecimal("1.00");
     private static final int CANCEL_ATTEMPTS = 3;
     private static final Logger log = LoggerFactory.getLogger(RideService.class);
 
@@ -61,6 +69,7 @@ public class RideService {
     private final IdempotencyKeyRepository idempotencyKeys;
     private final ServiceAreas serviceAreas;
     private final TripPolicy policy;
+    private final QuoteCodec quotes;
     private final Clock clock;
     private final TransactionTemplate tx;
     private final TransactionTemplate readOnlyTx;
@@ -71,6 +80,7 @@ public class RideService {
             IdempotencyKeyRepository idempotencyKeys,
             ServiceAreas serviceAreas,
             TripPolicy policy,
+            QuoteCodec quotes,
             Clock clock,
             PlatformTransactionManager transactionManager) {
         this.trips = trips;
@@ -78,6 +88,7 @@ public class RideService {
         this.idempotencyKeys = idempotencyKeys;
         this.serviceAreas = serviceAreas;
         this.policy = policy;
+        this.quotes = quotes;
         this.clock = clock;
         this.tx = new TransactionTemplate(transactionManager);
         this.readOnlyTx = new TransactionTemplate(transactionManager);
@@ -92,6 +103,9 @@ public class RideService {
      *   <li>Same key, same body → the original trip is returned ({@code replayed}).</li>
      *   <li>Same key, different body → {@link TripErrorCode#IDEMPOTENCY_KEY_REUSED}.</li>
      *   <li>Rider already has an active trip → {@link TripErrorCode#RIDE_ALREADY_ACTIVE}.</li>
+     *   <li>The quote is verified locally — signature, rider, expiry — without calling pricing-service, and creates
+     *       at most one trip ({@link TripErrorCode#QUOTE_ALREADY_USED}). A replay of the same request is checked
+     *       first, so a retry after the quote expired still returns the original ride.</li>
      * </ul>
      * Correct under concurrency: the unique indexes decide races; the loser re-reads committed state.
      */
@@ -114,12 +128,17 @@ public class RideService {
         if (replay.isPresent()) {
             return replay.get();
         }
-        City city = serviceAreas.cityServing(command.pickup())
-                .filter(c -> c.serves(command.dropoff()))
+        Instant now = clock.instant();
+        Quote quote = verifiedQuote(command, now);
+        // Defence in depth: pricing-service already checked all of this when it priced the ride.
+        City city = serviceAreas.city(quote.cityId())
+                .filter(c -> c.serves(quote.pickup()) && c.serves(quote.dropoff()))
                 .orElseThrow(() -> new ApiException(TripErrorCode.OUTSIDE_SERVICE_AREA,
                         "Pickup and dropoff must both be inside the same service area."));
-        double straightLineMeters = command.pickup().distanceMetersTo(command.dropoff());
-        if (straightLineMeters < policy.minTripDistanceMeters()) {
+        if (!quote.estimatedFare().currency().equals(city.currency())) {
+            throw invalidQuote();
+        }
+        if (quote.pickup().distanceMetersTo(quote.dropoff()) < policy.minTripDistanceMeters()) {
             throw new ApiException(TripErrorCode.TRIP_TOO_SHORT,
                     "Pickup and dropoff must be at least " + (long) policy.minTripDistanceMeters() + " m apart.");
         }
@@ -130,12 +149,14 @@ public class RideService {
             return replayIfKnown(command, requestHash).orElseThrow(() -> rideAlreadyActive(active.get().id()));
         }
 
-        Instant now = clock.instant();
-        Money fare = city.fareCard(command.vehicleType())
-                .estimate(straightLineMeters * policy.roadDistanceFactor(), NO_SURGE);
-        Trip trip = Trip.request(Ids.newId(clock), command.riderId(), city.id(), command.vehicleType(),
-                command.pickup(), command.dropoff(), fare, NO_SURGE, now);
-        store.insert(trip);
+        Trip trip = Trip.request(Ids.newId(clock), command.riderId(), city.id(), quote.vehicleType(), quote.pickup(),
+                quote.dropoff(), quote.estimatedFare(), quote.surgeMultiplier(), quote.quoteId(), quote.pickupCell(),
+                quote.fareCard(), now);
+        try {
+            store.insert(trip);
+        } catch (QuoteAlreadyUsedException e) {
+            throw new ApiException(TripErrorCode.QUOTE_ALREADY_USED, "This quote was already used. Get a new quote.");
+        }
         idempotencyKeys.insert(command.riderId(), command.idempotencyKey(), requestHash, trip.id(), now);
         log.info("Ride {} requested by rider {} in {}", trip.id(), trip.riderId(), city.id());
         return new RequestRideResult(trip, false);
@@ -270,11 +291,7 @@ public class RideService {
     public Trip complete(UUID driverId, UUID tripId, @Nullable GeoPoint end) {
         return driverCommand(driverId, tripId, trip -> {
             GeoPoint actualEnd = end == null ? trip.dropoff() : end;
-            City city = serviceAreas.city(trip.cityId())
-                    .orElseThrow(() -> new IllegalStateException("unknown city " + trip.cityId()));
-            Money fare = city.fareCard(trip.vehicleType()).estimate(
-                    trip.pickup().distanceMetersTo(actualEnd) * policy.roadDistanceFactor(), trip.surgeMultiplier());
-            trip.complete(driverId, actualEnd, fare, clock.instant());
+            trip.complete(driverId, actualEnd, trip.fareTo(actualEnd), clock.instant());
         });
     }
 
@@ -320,11 +337,31 @@ public class RideService {
 
     // ------------------------------------------------------------------ helpers
 
+    private Quote verifiedQuote(RequestRideCommand command, Instant now) {
+        Quote quote;
+        try {
+            quote = quotes.verify(command.quote());
+        } catch (InvalidQuoteException e) {
+            log.warn("Rejected ride request from rider {}: {}", command.riderId(), e.reason());
+            throw invalidQuote();
+        }
+        if (!quote.riderId().equals(command.riderId())) {
+            log.warn("Rider {} presented quote {} issued to another rider", command.riderId(), quote.quoteId());
+            throw invalidQuote();   // same answer as a forgery: reveal nothing about other riders' quotes
+        }
+        if (quote.isExpiredAt(now)) {
+            throw new ApiException(TripErrorCode.QUOTE_EXPIRED, "This quote has expired. Get a new quote.");
+        }
+        return quote;
+    }
+
+    private static ApiException invalidQuote() {
+        return new ApiException(TripErrorCode.INVALID_QUOTE, "The quote is not valid. Get a new quote.");
+    }
+
+    /** Hash of the request body (the quote token): same key + different quote = a different request. */
     static String requestHash(RequestRideCommand c) {
-        String canonical = String.join("|", "v1",
-                Double.toString(c.pickup().lat()), Double.toString(c.pickup().lng()),
-                Double.toString(c.dropoff().lat()), Double.toString(c.dropoff().lng()),
-                c.vehicleType().name());
+        String canonical = "v2|" + c.quote();
         try {
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(canonical.getBytes(StandardCharsets.UTF_8)));
         } catch (NoSuchAlgorithmException e) {

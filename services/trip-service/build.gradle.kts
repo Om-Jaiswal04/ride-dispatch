@@ -8,6 +8,7 @@ dependencies {
     implementation(project(":platform:common-domain"))
     implementation(project(":platform:common-web"))
     implementation(project(":platform:common-security"))
+    implementation(project(":platform:quote"))
 
     implementation(libs.spring.boot.starter.jdbc)
     implementation(libs.spring.boot.starter.flyway)

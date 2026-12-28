@@ -168,7 +168,7 @@ class DispatchFlowIntegrationTest {
     TripEvents.TripRequested requested(UUID tripId) {
         return new TripEvents.TripRequested(tripId, UUID.randomUUID(), CITY, VehicleType.ECONOMY,
                 new TripEvents.Location(PICKUP.lat(), PICKUP.lng()), new TripEvents.Location(12.9352, 77.6245),
-                "150.00", "INR", clock.instant());
+                "150.00", "INR", clock.instant(), "8861892593fffff");
     }
 
     RecordingNotifier.OfferSent awaitOffer(UUID tripId, int nth) {

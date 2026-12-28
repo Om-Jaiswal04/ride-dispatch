@@ -45,7 +45,7 @@ class TripUpdatesTest {
     void everyLifecycleEventMapsToTheStatusItLeavesTheTripIn() {
         Instant at = CLOCK.instant();
         assertThat(status(TripEvents.REQUESTED, new TripEvents.TripRequested(trip, rider, "blr", VehicleType.ECONOMY, PICKUP, PICKUP,
-                "150.00", "INR", at))).isEqualTo("SEARCHING");
+                "150.00", "INR", at, null))).isEqualTo("SEARCHING");
         assertThat(status(TripEvents.DRIVER_ARRIVED, new TripEvents.TripDriverArrived(trip, rider, driver, "blr", at))).isEqualTo("DRIVER_ARRIVED");
         assertThat(status(TripEvents.STARTED, new TripEvents.TripStarted(trip, rider, driver, "blr", at))).isEqualTo("IN_PROGRESS");
         assertThat(status(TripEvents.NO_DRIVER_FOUND, new TripEvents.TripNoDriverFound(trip, rider, "blr", at))).isEqualTo("NO_DRIVER_FOUND");

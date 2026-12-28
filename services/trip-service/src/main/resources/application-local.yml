@@ -1,0 +1,7 @@
+# Local development only (bootRun activates this profile by default).
+rd:
+  quotes:
+    # Development quote-verification key, shared with pricing-service's local profile. Never use it anywhere else.
+    active-key-id: local-1
+    keys:
+      local-1: "bisUJJ0Y6bQNa6TVuPVu+FHq1rKZmO71kyNzXlH5ngc="

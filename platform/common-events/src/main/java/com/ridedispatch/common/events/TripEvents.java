@@ -29,9 +29,13 @@ public final class TripEvents {
     public record Location(double lat, double lng) {
     }
 
-    /** A rider asked for a ride: dispatch starts searching. */
+    /**
+     * A rider asked for a ride: dispatch starts searching; pricing counts it as demand.
+     *
+     * @param pickupCell H3 resolution-8 cell of the pickup (from the quote); absent in events from before Phase 5
+     */
     public record TripRequested(UUID tripId, UUID riderId, String cityId, VehicleType vehicleType, Location pickup,
-            Location dropoff, String estimatedFare, String currency, Instant requestedAt) {
+            Location dropoff, String estimatedFare, String currency, Instant requestedAt, @Nullable String pickupCell) {
     }
 
     public record TripDriverAssigned(UUID tripId, UUID riderId, UUID driverId, String cityId, Instant assignedAt) {

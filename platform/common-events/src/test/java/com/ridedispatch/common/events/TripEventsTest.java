@@ -21,7 +21,8 @@ class TripEventsTest {
     void envelopedEventsRoundTripAndCanBeRoutedByTypeBeforeDecodingThePayload() {
         UUID trip = UUID.randomUUID();
         TripEvents.TripRequested payload = new TripEvents.TripRequested(trip, UUID.randomUUID(), "blr", VehicleType.XL,
-                new TripEvents.Location(12.97, 77.6), new TripEvents.Location(12.93, 77.62), "150.00", "INR", clock.instant());
+                new TripEvents.Location(12.97, 77.6), new TripEvents.Location(12.93, 77.62), "150.00", "INR", clock.instant(),
+                "8861892593fffff");
         EventEnvelope<TripEvents.TripRequested> env = EventEnvelope.create(TripEvents.REQUESTED, TripEvents.SCHEMA_VERSION,
                 trip.toString(), "trip-service", payload, clock);
 

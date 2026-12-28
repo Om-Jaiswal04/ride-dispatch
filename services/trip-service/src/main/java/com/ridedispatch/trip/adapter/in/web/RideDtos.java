@@ -34,7 +34,8 @@ final class RideDtos {
         }
     }
 
-    record RequestRideRequest(@NotNull @Valid LocationDto pickup, @NotNull @Valid LocationDto dropoff, @NotNull VehicleType vehicleType) {
+    /** @param quote the signed token from {@code POST /api/v1/quotes}; pickup, dropoff, type and price come from it */
+    record RequestRideRequest(@jakarta.validation.constraints.NotBlank @Size(max = 2048) String quote) {
     }
 
     record CancelRideRequest(@Nullable @Size(max = Trip.MAX_REASON_LENGTH) String reason) {
@@ -77,7 +78,8 @@ final class RideDtos {
             @Nullable String cancelReason,
             @Nullable MoneyDto cancellationFee,
             @Nullable LocationDto end,
-            @Nullable String startCode) {
+            @Nullable String startCode,
+            @Nullable UUID quoteId) {
 
         /** Driver/other views: never include the start code. */
         static RideResponse of(Trip trip) {
@@ -94,7 +96,8 @@ final class RideDtos {
                     s.cancelledBy() == null ? null : s.cancelledBy().name(), s.cancelReason(),
                     s.cancellationFee() == null ? null : MoneyDto.of(s.cancellationFee()),
                     s.endLocation() == null ? null : LocationDto.of(s.endLocation()),
-                    forRider ? s.startCode() : null);
+                    forRider ? s.startCode() : null,
+                    s.quoteId());
         }
     }
 

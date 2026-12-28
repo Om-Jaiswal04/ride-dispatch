@@ -4,6 +4,7 @@
 #   docker compose -f infra/docker-compose.yml up -d
 #   ./gradlew :services:user-service:bootRun   # (each in its own terminal; bootRun uses the 'local' profile)
 #   ./gradlew :services:trip-service:bootRun
+#   ./gradlew :services:pricing-service:bootRun   # quotes (Phase 5: rides are requested with a signed quote)
 #   ./gradlew :services:api-gateway:bootRun
 #   scripts/smoke-phase1.sh
 #
@@ -52,8 +53,11 @@ check "driver signs up with a vehicle (201)" is "$STATUS" 201
 call POST /api/v1/auth/login "" "{\"email\":\"$DRIVER_EMAIL\",\"password\":\"correct-horse-battery\"}"
 DRIVER_TOKEN=$(field "['access_token']")
 
-echo "-- rides"
-RIDE='{"pickup":{"lat":12.9756,"lng":77.6066},"dropoff":{"lat":12.9352,"lng":77.6245},"vehicleType":"ECONOMY"}'
+echo "-- quotes and rides"
+TRIP='{"pickup":{"lat":12.9756,"lng":77.6066},"dropoff":{"lat":12.9352,"lng":77.6245},"vehicleType":"ECONOMY"}'
+quote() { call POST /api/v1/quotes "$RIDER_TOKEN" "$TRIP"; RIDE="{\"quote\":\"$(field "['quote']")\"}"; }
+quote
+check "rider gets a signed quote with an INR fare" is "$STATUS/$(field "['fare']['currency']")" "200/INR"
 call POST /api/v1/rides "" "$RIDE" "Idempotency-Key: smoke-$RUN-1"
 check "no token -> 401 at the gateway" is "$STATUS" 401
 call POST /api/v1/rides "$DRIVER_TOKEN" "$RIDE" "Idempotency-Key: smoke-$RUN-1"
@@ -70,6 +74,11 @@ call GET "/api/v1/rides/$RIDE_ID" "$RIDER_TOKEN" ""
 check "rider reads the ride" is "$STATUS" 200
 call POST "/api/v1/rides/$RIDE_ID/cancel" "$RIDER_TOKEN" '{"reason":"smoke test"}'
 check "rider cancels (CANCELLED)" is "$(field "['status']")" "CANCELLED"
+call POST /api/v1/rides "$RIDER_TOKEN" "$RIDE" "Idempotency-Key: smoke-$RUN-3"
+check "a quote buys one ride -> 409 QUOTE_ALREADY_USED" is "$STATUS/$(field "['code']")" "409/QUOTE_ALREADY_USED"
+quote
+call POST /api/v1/rides "$RIDER_TOKEN" "${RIDE/\"quote\":\"q1/\"quote\":\"q1x}" "Idempotency-Key: smoke-$RUN-4"
+check "a tampered quote -> 422 INVALID_QUOTE" is "$STATUS/$(field "['code']")" "422/INVALID_QUOTE"
 call POST /api/v1/rides "$RIDER_TOKEN" "$RIDE" "Idempotency-Key: smoke-$RUN-3"
 check "after cancelling, a new ride is accepted" is "$STATUS" 202
 call GET "/api/v1/riders/me/rides?limit=10" "$RIDER_TOKEN" ""

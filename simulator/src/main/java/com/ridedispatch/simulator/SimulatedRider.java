@@ -69,9 +69,13 @@ final class SimulatedRider implements Runnable {
         // ONE key per ride, reused by every retry: if an attempt succeeded but its response was lost, the retry must
         // replay that ride — a fresh key would be a second request (409 RIDE_ALREADY_ACTIVE, or worse).
         String idempotencyKey = "sim-" + UUID.randomUUID();
+        ApiClient.PricedQuote quote = Retry.withBackoff(properties.maxAttempts(), () -> api.quote(tokens, pickup, to, vehicleType));
+        stats.quotes.incrementAndGet();
+        if (quote.surgeMultiplier() > 1.0) {
+            stats.surgedQuotes.incrementAndGet();
+        }
         long started = System.nanoTime();
-        String rideId = Retry.withBackoff(properties.maxAttempts(),
-                () -> api.requestRide(tokens, idempotencyKey, pickup, to, vehicleType));
+        String rideId = Retry.withBackoff(properties.maxAttempts(), () -> api.requestRide(tokens, idempotencyKey, quote.token()));
         stats.ridesRequested.incrementAndGet();
         stats.ridesInFlight.incrementAndGet();
         try {

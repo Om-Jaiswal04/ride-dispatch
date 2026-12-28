@@ -1,5 +1,6 @@
 package com.ridedispatch.trip.domain;
 
+import com.ridedispatch.common.domain.FareCard;
 import com.ridedispatch.common.domain.GeoPoint;
 import com.ridedispatch.common.domain.Money;
 import com.ridedispatch.common.domain.VehicleType;
@@ -37,6 +38,9 @@ public final class Trip {
     private final GeoPoint dropoff;
     private final Money estimatedFare;
     private final BigDecimal surgeMultiplier;
+    private final @Nullable UUID quoteId;
+    private final @Nullable String pickupCell;
+    private final FareCard fareCard;
     private final Instant requestedAt;
     private final long version;
 
@@ -66,6 +70,9 @@ public final class Trip {
         this.dropoff = Objects.requireNonNull(s.dropoff(), "dropoff");
         this.estimatedFare = Objects.requireNonNull(s.estimatedFare(), "estimatedFare");
         this.surgeMultiplier = Objects.requireNonNull(s.surgeMultiplier(), "surgeMultiplier");
+        this.quoteId = s.quoteId();
+        this.pickupCell = s.pickupCell();
+        this.fareCard = Objects.requireNonNull(s.fareCard(), "fareCard");
         this.requestedAt = Objects.requireNonNull(s.requestedAt(), "requestedAt");
         this.version = s.version();
         this.status = Objects.requireNonNull(s.status(), "status");
@@ -85,13 +92,18 @@ public final class Trip {
         checkInvariants();
     }
 
-    /** A rider requests a ride: the trip starts in {@link TripStatus#SEARCHING}. */
+    /**
+     * A rider requests a ride: the trip starts in {@link TripStatus#SEARCHING}.
+     *
+     * @param fareCard the rates (from the rider's quote) the final fare will be computed with
+     */
     public static Trip request(
             UUID id, UUID riderId, String cityId, VehicleType vehicleType, GeoPoint pickup, GeoPoint dropoff,
-            Money estimatedFare, BigDecimal surgeMultiplier, Instant now) {
+            Money estimatedFare, BigDecimal surgeMultiplier, UUID quoteId, String pickupCell, FareCard fareCard, Instant now) {
         Trip trip = new Trip(new Snapshot(id, riderId, cityId, vehicleType, pickup, dropoff, estimatedFare,
                 surgeMultiplier, now, 0, TripStatus.SEARCHING, null, null, null, null, null, null, null, null, null,
-                null, 0, null, null));
+                null, 0, null, null, Objects.requireNonNull(quoteId, "quoteId"), Objects.requireNonNull(pickupCell, "pickupCell"),
+                fareCard));
         trip.pendingTransitions.add(new TripTransition(null, TripStatus.SEARCHING, Actor.RIDER, riderId, null, now));
         return trip;
     }
@@ -222,7 +234,13 @@ public final class Trip {
     public Snapshot snapshot() {
         return new Snapshot(id, riderId, cityId, vehicleType, pickup, dropoff, estimatedFare, surgeMultiplier,
                 requestedAt, version, status, driverId, finalFare, assignedAt, arrivedAt, startedAt, completedAt,
-                cancelledAt, cancelledBy, cancelReason, startCode, startCodeFailures, cancellationFee, endLocation);
+                cancelledAt, cancelledBy, cancelReason, startCode, startCodeFailures, cancellationFee, endLocation,
+                quoteId, pickupCell, fareCard);
+    }
+
+    /** The fare for ending the ride at {@code end}: the trip's own rate card and surge, never today's rates. */
+    public Money fareTo(GeoPoint end) {
+        return fareCard.fare(pickup.distanceMetersTo(end), surgeMultiplier);
     }
 
     // ------------------------------------------------------------------ internals
@@ -302,6 +320,7 @@ public final class Trip {
         require((status == TripStatus.COMPLETED) == (endLocation != null), "end location set exactly when COMPLETED");
         require(pickup.distanceMetersTo(dropoff) > 0, "pickup and dropoff must differ");
         require(surgeMultiplier.compareTo(BigDecimal.ONE) >= 0, "surge multiplier must be >= 1");
+        require(fareCard.currency().equals(estimatedFare.currency()), "rate card and fare share the trip currency");
         require(version >= 0, "version must not be negative");
     }
 
@@ -321,6 +340,10 @@ public final class Trip {
     public GeoPoint dropoff() { return dropoff; }
     public Money estimatedFare() { return estimatedFare; }
     public BigDecimal surgeMultiplier() { return surgeMultiplier; }
+    /** {@code null} only for trips created before quotes existed (Phase 1–4 data). */
+    public @Nullable UUID quoteId() { return quoteId; }
+    public @Nullable String pickupCell() { return pickupCell; }
+    public FareCard fareCard() { return fareCard; }
     public Instant requestedAt() { return requestedAt; }
     public long version() { return version; }
     public TripStatus status() { return status; }
@@ -333,7 +356,8 @@ public final class Trip {
             @Nullable UUID driverId, @Nullable Money finalFare, @Nullable Instant assignedAt,
             @Nullable Instant arrivedAt, @Nullable Instant startedAt, @Nullable Instant completedAt,
             @Nullable Instant cancelledAt, @Nullable Actor cancelledBy, @Nullable String cancelReason,
-            @Nullable String startCode, int startCodeFailures, @Nullable Money cancellationFee, @Nullable GeoPoint endLocation) {
+            @Nullable String startCode, int startCodeFailures, @Nullable Money cancellationFee, @Nullable GeoPoint endLocation,
+            @Nullable UUID quoteId, @Nullable String pickupCell, FareCard fareCard) {
 
         /** Never print the start code. */
         @Override

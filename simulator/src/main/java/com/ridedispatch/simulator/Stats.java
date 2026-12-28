@@ -14,6 +14,8 @@ final class Stats {
     final AtomicLong offersAccepted = new AtomicLong();
     final AtomicLong offersDeclined = new AtomicLong();
     final AtomicLong acceptsTooLate = new AtomicLong();
+    final AtomicLong quotes = new AtomicLong();
+    final AtomicLong surgedQuotes = new AtomicLong();
     final AtomicLong ridesRequested = new AtomicLong();
     final AtomicLong ridesAssigned = new AtomicLong();
     final AtomicLong ridesNoDriver = new AtomicLong();
@@ -35,6 +37,7 @@ final class Stats {
                 + " reconnects=" + reconnects.get() + " refreshes=" + tokenRefreshes.get() + " errors=" + errors.get()
                 + " | offers=" + offersReceived.get() + " accepted=" + offersAccepted.get() + " declined=" + offersDeclined.get()
                 + " tooLate=" + acceptsTooLate.get()
+                + " | quotes=" + quotes.get() + " surged=" + surgedQuotes.get()
                 + " | rides=" + ridesRequested.get() + " assigned=" + ridesAssigned.get() + " noDriver=" + ridesNoDriver.get()
                 + " cancelled=" + ridesCancelled.get() + " completed=" + ridesCompleted.get() + " inFlight=" + ridesInFlight.get()
                 + " | trips active=" + tripsInProgress.get() + " completed=" + tripsCompleted.get() + " abandoned=" + tripsAbandoned.get()

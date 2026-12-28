@@ -155,7 +155,7 @@ class ConcurrencyShowcaseTest {
                 GeoPoint pickup = near(random);
                 riders.submit(() -> dispatch.onTripRequested(new TripEvents.TripRequested(tripId, UUID.randomUUID(), CITY,
                         VehicleType.ECONOMY, new TripEvents.Location(pickup.lat(), pickup.lng()),
-                        new TripEvents.Location(12.93, 77.62), "150.00", "INR", clock.instant())));
+                        new TripEvents.Location(12.93, 77.62), "150.00", "INR", clock.instant(), null)));
             }
         }
 

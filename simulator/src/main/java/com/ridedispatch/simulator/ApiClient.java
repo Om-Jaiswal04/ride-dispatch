@@ -77,17 +77,30 @@ final class ApiClient {
         return send("POST", "/api/v1/offers/" + offerId + "/decline", tokens.accessToken(), null).statusCode();
     }
 
+    /** A priced ride: the signed token to request it with, and the surge it was priced at. */
+    record PricedQuote(String token, double surgeMultiplier) {
+    }
+
+    PricedQuote quote(Tokens tokens, GeoPoint pickup, GeoPoint dropoff, String vehicleType) {
+        HttpResponse<String> r = send("POST", "/api/v1/quotes", tokens.accessToken(), Map.of(
+                "pickup", Map.of("lat", pickup.lat(), "lng", pickup.lng()),
+                "dropoff", Map.of("lat", dropoff.lat(), "lng", dropoff.lng()),
+                "vehicleType", vehicleType));
+        if (r.statusCode() != 200) {
+            throw new ApiException("quote", r.statusCode(), r.body());
+        }
+        JsonNode body = json.readTree(r.body());
+        return new PricedQuote(body.path("quote").asString(), body.path("surgeMultiplier").asDouble());
+    }
+
     /** @return the ride id */
-    String requestRide(Tokens tokens, String idempotencyKey, GeoPoint pickup, GeoPoint dropoff, String vehicleType) {
+    String requestRide(Tokens tokens, String idempotencyKey, String quote) {
         HttpRequest.Builder request = HttpRequest.newBuilder(gateway.resolve("/api/v1/rides"))
                 .timeout(Duration.ofSeconds(30))
                 .header("Content-Type", "application/json")
                 .header("Authorization", "Bearer " + tokens.accessToken())
                 .header("Idempotency-Key", idempotencyKey)
-                .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(Map.of(
-                        "pickup", Map.of("lat", pickup.lat(), "lng", pickup.lng()),
-                        "dropoff", Map.of("lat", dropoff.lat(), "lng", dropoff.lng()),
-                        "vehicleType", vehicleType))));
+                .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(Map.of("quote", quote))));
         HttpResponse<String> r = execute(request, "request ride");
         if (r.statusCode() != 202) {
             throw new ApiException("request ride", r.statusCode(), r.body());

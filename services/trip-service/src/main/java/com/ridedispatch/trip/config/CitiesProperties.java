@@ -1,29 +1,21 @@
 package com.ridedispatch.trip.config;
 
-import com.ridedispatch.common.domain.Money;
-import com.ridedispatch.common.domain.VehicleType;
 import com.ridedispatch.common.domain.BoundingBox;
+import com.ridedispatch.common.domain.Money;
 import com.ridedispatch.trip.domain.City;
-import com.ridedispatch.trip.domain.FareCard;
 import java.math.BigDecimal;
 import java.util.Currency;
-import java.util.EnumMap;
 import java.util.List;
-import java.util.Map;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 /** {@code rd.trips.cities}: served cities, bound from configuration and converted to domain objects at startup. */
 @ConfigurationProperties("rd.trips")
 record CitiesProperties(List<CityProperties> cities) {
 
-    record CityProperties(String id, String currency, BoundsProperties bounds, Map<VehicleType, FareCardProperties> fareCards,
-            BigDecimal cancellationFee) {
+    record CityProperties(String id, String currency, BoundsProperties bounds, BigDecimal cancellationFee) {
     }
 
     record BoundsProperties(double minLat, double minLng, double maxLat, double maxLng) {
-    }
-
-    record FareCardProperties(BigDecimal base, BigDecimal perKm, BigDecimal minimum) {
     }
 
     /** Converts and validates; any misconfiguration fails application startup instead of the first ride request. */
@@ -48,14 +40,11 @@ record CitiesProperties(List<CityProperties> cities) {
 
     private static City toCity(CityProperties p) {
         Currency currency = Currency.getInstance(p.currency());
-        Map<VehicleType, FareCard> cards = new EnumMap<>(VehicleType.class);
-        p.fareCards().forEach((type, card) -> cards.put(type, new FareCard(
-                Money.of(card.base(), currency), Money.of(card.perKm(), currency), Money.of(card.minimum(), currency))));
         BoundsProperties b = p.bounds();
         if (p.cancellationFee() == null) {
             throw new IllegalStateException("city " + p.id() + " needs a cancellation-fee");
         }
-        return new City(p.id(), currency, new BoundingBox(b.minLat(), b.minLng(), b.maxLat(), b.maxLng()), cards,
+        return new City(p.id(), currency, new BoundingBox(b.minLat(), b.minLng(), b.maxLat(), b.maxLng()),
                 Money.of(p.cancellationFee(), currency));
     }
 

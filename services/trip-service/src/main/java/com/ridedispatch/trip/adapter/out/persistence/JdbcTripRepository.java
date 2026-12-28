@@ -1,10 +1,12 @@
 package com.ridedispatch.trip.adapter.out.persistence;
 
+import com.ridedispatch.common.domain.FareCard;
 import com.ridedispatch.common.domain.GeoPoint;
 import com.ridedispatch.common.domain.Money;
 import com.ridedispatch.common.domain.VehicleType;
 import com.ridedispatch.trip.application.ActiveTripConflictException;
 import com.ridedispatch.trip.application.ConcurrentTripModificationException;
+import com.ridedispatch.trip.application.QuoteAlreadyUsedException;
 import com.ridedispatch.trip.application.TripRepository;
 import com.ridedispatch.trip.domain.Actor;
 import com.ridedispatch.trip.domain.Trip;
@@ -37,7 +39,7 @@ class JdbcTripRepository implements TripRepository {
             id, rider_id, driver_id, city_id, vehicle_type, status, pickup_lat, pickup_lng, dropoff_lat, dropoff_lng,
             currency, estimated_fare, surge_multiplier, final_fare, requested_at, assigned_at, arrived_at, started_at,
             completed_at, cancelled_at, cancelled_by, cancel_reason, version, start_code, start_code_failures,
-            cancellation_fee, end_lat, end_lng""";
+            cancellation_fee, end_lat, end_lng, quote_id, pickup_h3, fare_base, fare_per_km, fare_minimum, road_factor""";
 
     private static final String ACTIVE = "('SEARCHING', 'DRIVER_ASSIGNED', 'DRIVER_ARRIVED', 'IN_PROGRESS')";
 
@@ -55,7 +57,8 @@ class JdbcTripRepository implements TripRepository {
                             + ":vehicleType, :status, :pickupLat, :pickupLng, :dropoffLat, :dropoffLng, :currency, "
                             + ":estimatedFare, :surge, :finalFare, :requestedAt, :assignedAt, :arrivedAt, :startedAt, "
                             + ":completedAt, :cancelledAt, :cancelledBy, :cancelReason, 0, :startCode, :startCodeFailures, "
-                            + ":cancellationFee, :endLat, :endLng, :updatedAt)")
+                            + ":cancellationFee, :endLat, :endLng, :quoteId, :pickupCell, :fareBase, :farePerKm, :fareMinimum, "
+                            + ":roadFactor, :updatedAt)")
                     .paramSource(params(s).addValue("updatedAt", utc(s.requestedAt())))
                     .update();
         } catch (DuplicateKeyException e) {
@@ -146,6 +149,9 @@ class JdbcTripRepository implements TripRepository {
         if ("ux_trips_active_rider".equals(constraint)) {
             return new ActiveTripConflictException(ActiveTripConflictException.Party.RIDER, e);
         }
+        if ("ux_trips_quote".equals(constraint)) {
+            return new QuoteAlreadyUsedException(e);
+        }
         if ("ux_trips_active_driver".equals(constraint)) {
             return new ActiveTripConflictException(ActiveTripConflictException.Party.DRIVER, e);
         }
@@ -181,7 +187,13 @@ class JdbcTripRepository implements TripRepository {
                 .addValue("startCodeFailures", s.startCodeFailures())
                 .addValue("cancellationFee", s.cancellationFee() == null ? null : s.cancellationFee().amount())
                 .addValue("endLat", s.endLocation() == null ? null : s.endLocation().lat())
-                .addValue("endLng", s.endLocation() == null ? null : s.endLocation().lng());
+                .addValue("endLng", s.endLocation() == null ? null : s.endLocation().lng())
+                .addValue("quoteId", s.quoteId())
+                .addValue("pickupCell", s.pickupCell())
+                .addValue("fareBase", s.fareCard().base().amount())
+                .addValue("farePerKm", s.fareCard().perKm().amount())
+                .addValue("fareMinimum", s.fareCard().minimum().amount())
+                .addValue("roadFactor", s.fareCard().roadFactor());
     }
 
     private static Trip map(ResultSet rs, int row) throws SQLException {
@@ -215,7 +227,11 @@ class JdbcTripRepository implements TripRepository {
                 rs.getString("start_code"),
                 rs.getInt("start_code_failures"),
                 fee == null ? null : Money.of(fee, currency),
-                endLat == null || endLng == null ? null : GeoPoint.of(endLat, endLng)));
+                endLat == null || endLng == null ? null : GeoPoint.of(endLat, endLng),
+                rs.getObject("quote_id", UUID.class),
+                rs.getString("pickup_h3"),
+                new FareCard(Money.of(rs.getBigDecimal("fare_base"), currency), Money.of(rs.getBigDecimal("fare_per_km"), currency),
+                        Money.of(rs.getBigDecimal("fare_minimum"), currency), rs.getBigDecimal("road_factor"))));
     }
 
     private static Instant instant(ResultSet rs, String column) throws SQLException {

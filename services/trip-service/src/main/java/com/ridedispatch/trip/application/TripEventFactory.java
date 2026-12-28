@@ -31,7 +31,7 @@ final class TripEventFactory {
                 case SEARCHING -> t.from() == null
                         ? new TripEvents.TripRequested(s.id(), s.riderId(), s.cityId(), s.vehicleType(), location(s.pickup()),
                                 location(s.dropoff()), s.estimatedFare().amount().toPlainString(),
-                                s.estimatedFare().currency().getCurrencyCode(), at)
+                                s.estimatedFare().currency().getCurrencyCode(), at, s.pickupCell())
                         : new TripEvents.TripReturnedToSearching(s.id(), s.riderId(), Objects.requireNonNull(t.actorId()),
                                 s.cityId(), s.vehicleType(), location(s.pickup()), at);
                 case DRIVER_ASSIGNED -> new TripEvents.TripDriverAssigned(s.id(), s.riderId(), driver(s), s.cityId(), at);

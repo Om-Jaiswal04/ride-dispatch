@@ -1,6 +1,9 @@
 package com.ridedispatch.trip.domain;
 
+import static com.ridedispatch.trip.domain.TripFixtures.CELL;
+import static com.ridedispatch.trip.domain.TripFixtures.ECONOMY;
 import static com.ridedispatch.trip.domain.TripFixtures.KORAMANGALA;
+import static com.ridedispatch.trip.domain.TripFixtures.KORAMANGALA_END;
 import static com.ridedispatch.trip.domain.TripFixtures.MG_ROAD;
 import static com.ridedispatch.trip.domain.TripFixtures.T0;
 import static com.ridedispatch.trip.domain.TripFixtures.newTrip;
@@ -209,10 +212,19 @@ class TripTest {
     }
 
     @Test
+    void theFinalFareUsesTheTripsOwnRateCardAndSurge() {
+        Trip surging = newTrip(rider, new BigDecimal("1.50"));
+        assertThat(surging.fareTo(KORAMANGALA_END)).isEqualTo(ECONOMY.fare(MG_ROAD.distanceMetersTo(KORAMANGALA_END), new BigDecimal("1.50")));
+        assertThat(surging.fareTo(KORAMANGALA_END).amount()).isGreaterThan(newTrip(rider).fareTo(KORAMANGALA_END).amount());
+        assertThat(surging.quoteId()).isNotNull();
+        assertThat(surging.pickupCell()).isEqualTo(CELL);
+    }
+
+    @Test
     void restoringAnInconsistentSnapshotFailsFast() {
         Trip.Snapshot assignedWithoutDriver = new Trip.Snapshot(UUID.randomUUID(), rider, "blr", VehicleType.ECONOMY,
                 MG_ROAD, KORAMANGALA, Money.of("150", "INR"), new BigDecimal("1.00"), T0, 3, TripStatus.DRIVER_ASSIGNED,
-                null, null, T0, null, null, null, null, null, null, null, 0, null, null);
+                null, null, T0, null, null, null, null, null, null, null, 0, null, null, UUID.randomUUID(), CELL, ECONOMY);
         assertThatIllegalStateException().isThrownBy(() -> Trip.restore(assignedWithoutDriver))
                 .withMessageContaining("requires a driver");
     }
@@ -223,7 +235,8 @@ class TripTest {
         Trip.Snapshot stored = original.snapshot();
         Trip.Snapshot atVersion7 = new Trip.Snapshot(stored.id(), stored.riderId(), stored.cityId(), stored.vehicleType(),
                 stored.pickup(), stored.dropoff(), stored.estimatedFare(), stored.surgeMultiplier(), stored.requestedAt(),
-                7, stored.status(), null, null, null, null, null, null, null, null, null, null, 0, null, null);
+                7, stored.status(), null, null, null, null, null, null, null, null, null, null, 0, null, null, stored.quoteId(),
+                stored.pickupCell(), stored.fareCard());
         Trip restored = Trip.restore(atVersion7);
         assertThat(restored.pendingTransitions()).isEmpty();
         assertThat(restored.version()).isEqualTo(7);

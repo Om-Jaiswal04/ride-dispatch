@@ -50,7 +50,7 @@ class RideController {
             @Valid @RequestBody RequestRideRequest request,
             AuthenticatedUser rider) {
         RideService.RequestRideResult result = rides.requestRide(new RideService.RequestRideCommand(
-                rider.id(), idempotencyKey, request.pickup().toGeoPoint(), request.dropoff().toGeoPoint(), request.vehicleType()));
+                rider.id(), idempotencyKey, request.quote()));
         ResponseEntity.BodyBuilder response = ResponseEntity.accepted()
                 .location(URI.create("/api/v1/rides/" + result.trip().id()));
         if (result.replayed()) {

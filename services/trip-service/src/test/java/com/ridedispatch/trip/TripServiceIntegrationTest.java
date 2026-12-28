@@ -6,12 +6,12 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.ridedispatch.common.domain.GeoPoint;
 import com.ridedispatch.common.domain.Money;
+import com.ridedispatch.common.domain.VehicleType;
 import com.ridedispatch.common.test.HttpTestClient.Response;
 import com.ridedispatch.trip.application.ActiveTripConflictException;
 import com.ridedispatch.trip.application.ConcurrentTripModificationException;
 import com.ridedispatch.trip.application.RideService;
 import com.ridedispatch.trip.application.TripRepository;
-import com.ridedispatch.trip.domain.FareCard;
 import com.ridedispatch.trip.domain.Trip;
 import java.math.BigDecimal;
 import java.time.Duration;
@@ -57,8 +57,7 @@ class TripServiceIntegrationTest extends AbstractTripServiceIntegrationTest {
         assertThat(r.text("surgeMultiplier")).isEqualTo("1.00");
 
         double meters = GeoPoint.of(12.9756, 77.6066).distanceMetersTo(GeoPoint.of(12.9352, 77.6245));
-        Money expected = new FareCard(Money.of("40.00", "INR"), Money.of("12.00", "INR"), Money.of("60.00", "INR"))
-                .estimate(meters * 1.35, new BigDecimal("1.00"));
+        Money expected = FARE_CARDS.get(VehicleType.ECONOMY).fare(meters, new BigDecimal("1.00"));
         assertThat(r.body().path("estimatedFare").path("amount").asString()).isEqualTo(expected.amount().toPlainString());
         assertThat(r.body().path("estimatedFare").path("currency").asString()).isEqualTo("INR");
 
@@ -149,15 +148,17 @@ class TripServiceIntegrationTest extends AbstractTripServiceIntegrationTest {
 
     @Test
     void malformedRequestsAreRejected() {
-        Response invalid = http.post("/api/v1/rides", Map.of("pickup", Map.of("lat", 91, "lng", 77.6), "dropoff", KORAMANGALA),
+        Response invalid = http.post("/api/v1/rides", Map.of("pickup", MG_ROAD, "dropoff", KORAMANGALA, "vehicleType", "ECONOMY"),
                 riderToken, Map.of("Idempotency-Key", "key-" + UUID.randomUUID()));
-        assertThat(invalid.status()).isEqualTo(400);
+        assertThat(invalid.status()).as("coordinates alone are no longer accepted: a quote is required").isEqualTo(400);
         assertThat(invalid.text("code")).isEqualTo("VALIDATION_FAILED");
         List<String> fields = new ArrayList<>();
         invalid.body().path("errors").forEach(e -> fields.add(e.path("field").asString()));
-        assertThat(fields).containsExactly("pickup.lat", "vehicleType");
+        assertThat(fields).containsExactly("quote");
 
-        Response noKey = http.post("/api/v1/rides", rideBody(MG_ROAD, KORAMANGALA, "ECONOMY"), riderToken);
+        Response noKey = http.post("/api/v1/rides",
+                Map.of("quote", QUOTES.sign(quote(rider, point(MG_ROAD), point(KORAMANGALA), VehicleType.ECONOMY, BigDecimal.ONE))),
+                riderToken);
         assertThat(noKey.status()).isEqualTo(400);
 
         Response badKey = requestRide(riderToken, "short", MG_ROAD, KORAMANGALA, "ECONOMY");
@@ -282,9 +283,11 @@ class TripServiceIntegrationTest extends AbstractTripServiceIntegrationTest {
         UUID tripId = UUID.fromString(requestRide(riderToken, "key-" + UUID.randomUUID(), MG_ROAD, KORAMANGALA, "ECONOMY").text("id"));
         assertThatThrownBy(() -> jdbc.sql("""
                 INSERT INTO trips (id, rider_id, city_id, vehicle_type, status, pickup_lat, pickup_lng, dropoff_lat,
-                    dropoff_lng, currency, estimated_fare, surge_multiplier, requested_at, version, updated_at)
+                    dropoff_lng, currency, estimated_fare, surge_multiplier, requested_at, version, updated_at,
+                    fare_base, fare_per_km, fare_minimum, road_factor)
                 SELECT gen_random_uuid(), rider_id, city_id, vehicle_type, 'SEARCHING', pickup_lat, pickup_lng,
-                    dropoff_lat, dropoff_lng, currency, estimated_fare, surge_multiplier, now(), 0, now()
+                    dropoff_lat, dropoff_lng, currency, estimated_fare, surge_multiplier, now(), 0, now(),
+                    fare_base, fare_per_km, fare_minimum, road_factor
                 FROM trips WHERE id = :id""").param("id", tripId).update())
                 .isInstanceOf(DuplicateKeyException.class).hasMessageContaining("ux_trips_active_rider");
     }
