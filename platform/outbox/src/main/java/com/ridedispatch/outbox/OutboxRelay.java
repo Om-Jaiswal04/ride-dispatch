@@ -1,7 +1,6 @@
-package com.ridedispatch.trip.adapter.out.messaging;
+package com.ridedispatch.outbox;
 
 import com.ridedispatch.common.events.EventHeaders;
-import com.ridedispatch.common.events.Topics;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -24,28 +23,25 @@ import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.support.SendResult;
-import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * Publishes outbox rows to {@link Topics#TRIP_EVENTS}.
+ * Publishes a service's outbox rows to its topic (key: aggregate id).
  *
  * <ul>
  *   <li><b>One relay at a time:</b> each batch runs under a transaction-scoped PostgreSQL advisory lock, so several
- *       trip-service instances never publish concurrently (which could reorder one trip's events).</li>
- *   <li><b>Order:</b> rows are published by position; one trip's rows are written in commit order because optimistic
- *       locking serializes writes to the same trip. The idempotent producer keeps per-partition order across retries.</li>
+ *       instances of a service never publish concurrently (which could reorder one aggregate's events).</li>
+ *   <li><b>Order:</b> rows are published by position; one aggregate's rows are written in commit order because its
+ *       writes are serialized (optimistic locking or row locks). The idempotent producer keeps per-partition order
+ *       across retries.</li>
  *   <li><b>At-least-once:</b> rows are marked published only after the broker acknowledged every record of the batch,
  *       in the same transaction; a failure rolls back and the batch is retried. Consumers de-duplicate on event id.</li>
  * </ul>
  */
-@Component
 public class OutboxRelay {
 
     private static final Logger log = LoggerFactory.getLogger(OutboxRelay.class);
-    /** Arbitrary constant identifying the relay's advisory lock. */
-    static final long LOCK_KEY = 0x7269_6465_6f75_7462L;   // "rideoutb"
     private static final int BATCH = 200;
 
     private record Row(long position, UUID eventId, UUID aggregateId, String eventType, String payload) {
@@ -53,16 +49,24 @@ public class OutboxRelay {
 
     private final JdbcClient jdbc;
     private final KafkaTemplate<String, String> kafka;
+    private final String topic;
+    private final long lockKey;
     private final TransactionTemplate tx;
     private final Clock clock;
     private final Counter published;
     private final AtomicLong pending = new AtomicLong();
     private final AtomicLong oldestPendingAgeMillis = new AtomicLong();
 
+    /**
+     * @param topic   where this service's events go
+     * @param lockKey PostgreSQL advisory-lock key, unique per service database (any constant)
+     */
     public OutboxRelay(JdbcClient jdbc, KafkaTemplate<String, String> kafka, PlatformTransactionManager transactionManager,
-            Clock clock, MeterRegistry meters) {
+            Clock clock, MeterRegistry meters, String topic, long lockKey) {
         this.jdbc = jdbc;
         this.kafka = kafka;
+        this.topic = topic;
+        this.lockKey = lockKey;
         this.tx = new TransactionTemplate(transactionManager);
         this.clock = clock;
         this.published = Counter.builder("rd.outbox.published").description("Events published from the outbox").register(meters);
@@ -85,7 +89,7 @@ public class OutboxRelay {
 
     int publishBatch() {
         Integer count = tx.execute(status -> {
-            Boolean locked = jdbc.sql("SELECT pg_try_advisory_xact_lock(:key)").param("key", LOCK_KEY).query(Boolean.class).single();
+            Boolean locked = jdbc.sql("SELECT pg_try_advisory_xact_lock(:key)").param("key", lockKey).query(Boolean.class).single();
             if (!Boolean.TRUE.equals(locked)) {
                 return 0;
             }
@@ -100,7 +104,7 @@ public class OutboxRelay {
             }
             List<CompletableFuture<SendResult<String, String>>> sends = new ArrayList<>(rows.size());
             for (Row row : rows) {
-                ProducerRecord<String, String> record = new ProducerRecord<>(Topics.TRIP_EVENTS, row.aggregateId().toString(), row.payload());
+                ProducerRecord<String, String> record = new ProducerRecord<>(topic, row.aggregateId().toString(), row.payload());
                 record.headers().add(EventHeaders.EVENT_ID, row.eventId().toString().getBytes(StandardCharsets.UTF_8));
                 record.headers().add(EventHeaders.EVENT_TYPE, row.eventType().getBytes(StandardCharsets.UTF_8));
                 sends.add(kafka.send(record));

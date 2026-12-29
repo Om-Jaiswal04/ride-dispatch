@@ -2,7 +2,15 @@ package com.ridedispatch.trip.config;
 
 import com.ridedispatch.common.domain.Clocks;
 import com.ridedispatch.quote.QuoteCodec;
-import com.ridedispatch.trip.adapter.out.messaging.OutboxRelay;
+import com.ridedispatch.common.events.Topics;
+import com.ridedispatch.outbox.OutboxRelay;
+import com.ridedispatch.outbox.OutboxWriter;
+import com.ridedispatch.trip.application.OutboxRepository;
+import io.micrometer.core.instrument.MeterRegistry;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
+import tools.jackson.databind.json.JsonMapper;
 import com.ridedispatch.trip.application.RideService;
 import com.ridedispatch.trip.application.TripCommandService;
 import com.ridedispatch.trip.application.ServiceAreas;
@@ -24,6 +32,25 @@ class TripConfiguration {
     @Bean
     ServiceAreas serviceAreas(CitiesProperties properties) {
         return new ConfiguredServiceAreas(properties.toCities());
+    }
+
+    /** Advisory-lock key of trip-service's outbox relay ("rideoutb"). */
+    static final long OUTBOX_LOCK_KEY = 0x7269_6465_6f75_7462L;
+
+    @Bean
+    OutboxWriter outboxWriter(JdbcClient jdbc, JsonMapper json) {
+        return new OutboxWriter(jdbc, json);
+    }
+
+    @Bean
+    OutboxRepository outboxRepository(OutboxWriter writer) {
+        return writer::append;
+    }
+
+    @Bean
+    OutboxRelay outboxRelay(JdbcClient jdbc, KafkaTemplate<String, String> kafka, PlatformTransactionManager tx, Clock clock,
+            MeterRegistry meters) {
+        return new OutboxRelay(jdbc, kafka, tx, clock, meters, Topics.TRIP_EVENTS, OUTBOX_LOCK_KEY);
     }
 
     @Bean

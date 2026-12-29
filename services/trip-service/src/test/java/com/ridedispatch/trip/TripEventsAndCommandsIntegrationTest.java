@@ -5,7 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.ridedispatch.common.events.Topics;
 import com.ridedispatch.common.test.HttpTestClient.Response;
-import com.ridedispatch.trip.adapter.out.messaging.OutboxRelay;
+import com.ridedispatch.outbox.OutboxRelay;
 import com.ridedispatch.trip.application.TripCommandService;
 import java.time.Duration;
 import java.util.ArrayList;

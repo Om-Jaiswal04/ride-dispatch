@@ -24,6 +24,7 @@ include(
     "platform:common-security",
     "platform:common-test",
     "platform:driver-state",
+    "platform:outbox",
     "platform:quote",
     "services:api-gateway",
     "services:dispatch-service",

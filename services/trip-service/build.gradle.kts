@@ -9,6 +9,7 @@ dependencies {
     implementation(project(":platform:common-web"))
     implementation(project(":platform:common-security"))
     implementation(project(":platform:quote"))
+    implementation(project(":platform:outbox"))
 
     implementation(libs.spring.boot.starter.jdbc)
     implementation(libs.spring.boot.starter.flyway)
