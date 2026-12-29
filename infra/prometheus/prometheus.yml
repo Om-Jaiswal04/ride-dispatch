@@ -19,3 +19,4 @@ scrape_configs:
           - host.docker.internal:8084   # location-service
           - host.docker.internal:8086   # dispatch-service
           - host.docker.internal:8087   # pricing-service
+          - host.docker.internal:8089   # payment-service

@@ -37,7 +37,7 @@ class TripEventsTest {
     @Test
     void nullableFieldsRoundTrip() {
         TripEvents.TripCancelled cancelled = new TripEvents.TripCancelled(UUID.randomUUID(), UUID.randomUUID(), null, "blr",
-                "RIDER", null, "SEARCHING", clock.instant());
+                "RIDER", null, "SEARCHING", clock.instant(), null, null);
         assertThat(json.readValue(json.writeValueAsString(cancelled), TripEvents.TripCancelled.class)).isEqualTo(cancelled);
     }
 }

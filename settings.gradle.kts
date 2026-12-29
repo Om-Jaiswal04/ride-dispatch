@@ -30,6 +30,7 @@ include(
     "services:dispatch-service",
     "services:location-service",
     "services:mock-psp",
+    "services:payment-service",
     "services:pricing-service",
     "services:realtime-gateway",
     "services:user-service",

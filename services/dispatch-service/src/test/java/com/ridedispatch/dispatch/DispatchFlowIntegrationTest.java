@@ -420,7 +420,7 @@ class DispatchFlowIntegrationTest {
     }
 
     private TripEvents.TripCancelled cancelled(UUID trip, UUID driver, String previousStatus) {
-        return new TripEvents.TripCancelled(trip, UUID.randomUUID(), driver, CITY, "RIDER", null, previousStatus, clock.instant());
+        return new TripEvents.TripCancelled(trip, UUID.randomUUID(), driver, CITY, "RIDER", null, previousStatus, clock.instant(), null, null);
     }
 
     // ------------------------------------------------------------------ REST and Kafka wiring

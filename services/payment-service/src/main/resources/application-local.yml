@@ -1,0 +1,5 @@
+# Local development only.
+rd:
+  payments:
+    psp:
+      api-key: sk_local_mock   # services/mock-psp's default key

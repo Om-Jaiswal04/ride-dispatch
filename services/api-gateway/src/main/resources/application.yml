@@ -35,6 +35,10 @@ spring:
               uri: ${rd.services.pricing-service-url}
               predicates:
                 - Path=/api/v1/quotes/**,/api/v1/quotes
+            - id: payment-service
+              uri: ${rd.services.payment-service-url}
+              predicates:
+                - Path=/api/v1/payments/**
             - id: dispatch-service
               uri: ${rd.services.dispatch-service-url}
               predicates:
@@ -66,6 +70,7 @@ rd:
     location-service-url: http://localhost:8084
     dispatch-service-url: http://localhost:8086
     pricing-service-url: http://localhost:8087
+    payment-service-url: http://localhost:8089
   security:
     jwt:
       jwk-set-uri: ${rd.services.user-service-url}/.well-known/jwks.json

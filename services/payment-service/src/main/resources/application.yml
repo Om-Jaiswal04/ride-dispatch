@@ -1,0 +1,73 @@
+spring:
+  application:
+    name: payment-service
+  threads:
+    virtual:
+      enabled: true
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/payments_db}
+    username: ${DB_USERNAME:payment_service}
+    password: ${DB_PASSWORD:payment_service}
+    hikari:
+      maximum-pool-size: 10
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    consumer:
+      group-id: payment-service
+      # A new payment service handles trips requested from now on; it must not authorize and capture a week of
+      # historical trips. (Restarts resume from committed offsets.)
+      auto-offset-reset: latest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+    producer:
+      # Domain events: durable and ordered.
+      acks: all
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      properties:
+        enable.idempotence: true
+        linger.ms: 5
+        max.block.ms: 5000
+        request.timeout.ms: 10000
+        delivery.timeout.ms: 20000
+    listener:
+      concurrency: 3
+
+server:
+  port: ${PORT:8089}
+  shutdown: graceful
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  metrics:
+    tags:
+      application: ${spring.application.name}
+
+rd:
+  security:
+    jwt:
+      jwk-set-uri: ${JWK_SET_URI:http://localhost:8081/.well-known/jwks.json}
+      public-paths:
+        - /.well-known/oauth-protected-resource
+        - /actuator/health/**
+        - /actuator/info
+        - /actuator/prometheus
+        - /error
+  payments:
+    psp:
+      base-url: ${PSP_BASE_URL:http://localhost:8088}
+      api-key: ${PSP_API_KEY:}   # required; the local profile sets the mock provider's key
+      connect-timeout: 1s
+      timeout: 3s
+    worker:
+      interval: 200ms
+      lease: 30s
+      batch: 50
+      max-concurrent-calls: 32

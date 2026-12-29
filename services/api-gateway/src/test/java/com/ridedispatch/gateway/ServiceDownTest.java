@@ -29,6 +29,7 @@ class ServiceDownTest {
         registry.add("rd.services.location-service-url", () -> "http://127.0.0.1:" + CLOSED_PORT);
         registry.add("rd.services.dispatch-service-url", () -> "http://127.0.0.1:" + CLOSED_PORT);
         registry.add("rd.services.pricing-service-url", () -> "http://127.0.0.1:" + CLOSED_PORT);
+        registry.add("rd.services.payment-service-url", () -> "http://127.0.0.1:" + CLOSED_PORT);
         registry.add("rd.security.jwt.jwk-set-uri", () -> JWKS.uri().toString());
     }
 

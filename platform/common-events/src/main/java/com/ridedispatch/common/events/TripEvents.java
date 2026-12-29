@@ -56,9 +56,13 @@ public final class TripEvents {
             Instant at) {
     }
 
-    /** @param previousStatus status before cancelling — tells dispatch whether a driver must be released */
+    /**
+     * @param previousStatus  status before cancelling — tells dispatch whether a driver must be released
+     * @param cancellationFee charged to the rider (late rider cancellation), with {@code currency}; absent otherwise
+     */
     public record TripCancelled(UUID tripId, UUID riderId, @Nullable UUID driverId, String cityId, String cancelledBy,
-            @Nullable String reason, String previousStatus, Instant at) {
+            @Nullable String reason, String previousStatus, Instant at, @Nullable String cancellationFee,
+            @Nullable String currency) {
     }
 
     public record TripNoDriverFound(UUID tripId, UUID riderId, String cityId, Instant at) {

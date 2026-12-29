@@ -65,12 +65,12 @@ class TripUpdatesTest {
     @Test
     void aRiderCancellationTellsTheDriverButNotTheFreeTextReason() {
         TripUpdates.Push push = map(TripEvents.CANCELLED, new TripEvents.TripCancelled(trip, rider, driver, "blr", "RIDER",
-                "changed my mind, sorry", "DRIVER_ASSIGNED", CLOCK.instant())).orElseThrow();
+                "changed my mind, sorry", "DRIVER_ASSIGNED", CLOCK.instant(), "50.00", "INR")).orElseThrow();
         assertThat(push.recipients()).containsExactly(rider, driver);
         assertThat(push.message()).containsEntry("cancelledBy", "RIDER").doesNotContainKey("reason")
-                .doesNotContainKey("previousStatus");
+                .doesNotContainKey("previousStatus").doesNotContainKey("cancellationFee");
         assertThat(map(TripEvents.CANCELLED, new TripEvents.TripCancelled(trip, rider, null, "blr", "RIDER", null, "SEARCHING",
-                CLOCK.instant())).orElseThrow().recipients()).as("no driver yet").containsExactly(rider);
+                CLOCK.instant(), null, null)).orElseThrow().recipients()).as("no driver yet").containsExactly(rider);
     }
 
     @Test

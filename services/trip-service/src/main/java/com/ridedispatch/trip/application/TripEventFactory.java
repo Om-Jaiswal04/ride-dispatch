@@ -41,7 +41,9 @@ final class TripEventFactory {
                         Objects.requireNonNull(s.finalFare()).amount().toPlainString(),
                         s.finalFare().currency().getCurrencyCode(), at);
                 case CANCELLED -> new TripEvents.TripCancelled(s.id(), s.riderId(), s.driverId(), s.cityId(), t.actor().name(),
-                        t.reason(), Objects.requireNonNull(t.from()).name(), at);
+                        t.reason(), Objects.requireNonNull(t.from()).name(), at,
+                        s.cancellationFee() == null ? null : s.cancellationFee().amount().toPlainString(),
+                        s.cancellationFee() == null ? null : s.cancellationFee().currency().getCurrencyCode());
                 case NO_DRIVER_FOUND -> new TripEvents.TripNoDriverFound(s.id(), s.riderId(), s.cityId(), at);
             };
             events.add(EventEnvelope.create(eventType(t.to(), t.from()), TripEvents.SCHEMA_VERSION, s.id().toString(),
