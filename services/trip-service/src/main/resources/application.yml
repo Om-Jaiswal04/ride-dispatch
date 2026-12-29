@@ -13,6 +13,11 @@ spring:
 
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    consumer:   # payment.events.v1 (the trip side of the payment saga)
+      group-id: trip-service
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
     producer:
       # Domain events: durable and ordered — all in-sync replicas, idempotent producer (the defaults, made explicit).
       acks: all

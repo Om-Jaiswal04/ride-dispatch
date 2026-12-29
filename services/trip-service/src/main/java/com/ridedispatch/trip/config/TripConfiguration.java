@@ -53,6 +53,19 @@ class TripConfiguration {
         return new OutboxRelay(jdbc, kafka, tx, clock, meters, Topics.TRIP_EVENTS, OUTBOX_LOCK_KEY);
     }
 
+    /** Poison payment events go to payment.events.v1.DLT; anything else (database down) is retried with backoff. */
+    @Bean
+    org.springframework.kafka.listener.CommonErrorHandler kafkaErrorHandler(KafkaTemplate<String, String> kafka) {
+        org.springframework.util.backoff.ExponentialBackOff backOff = new org.springframework.util.backoff.ExponentialBackOff(200, 2.0);
+        backOff.setMaxInterval(5_000);
+        var recoverer = new org.springframework.kafka.listener.DeadLetterPublishingRecoverer(kafka,
+                (record, error) -> new org.apache.kafka.common.TopicPartition(Topics.deadLetterOf(record.topic()), record.partition()));
+        var handler = new org.springframework.kafka.listener.DefaultErrorHandler(recoverer, backOff);
+        handler.addNotRetryableExceptions(tools.jackson.core.JacksonException.class, IllegalArgumentException.class,
+                NullPointerException.class);
+        return handler;
+    }
+
     @Bean
     QuoteCodec quoteCodec(QuoteSigningProperties signing) {
         return new QuoteCodec(signing.quoteKeys());

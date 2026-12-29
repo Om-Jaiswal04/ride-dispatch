@@ -58,6 +58,16 @@ abstract class AbstractTripServiceIntegrationTest {
         NewTopic tripEvents() {
             return new NewTopic(Topics.TRIP_EVENTS, 3, (short) 1);
         }
+
+        @Bean
+        NewTopic paymentEvents() {
+            return new NewTopic(Topics.PAYMENT_EVENTS, 3, (short) 1);
+        }
+
+        @Bean
+        NewTopic paymentEventsDlt() {
+            return new NewTopic(Topics.deadLetterOf(Topics.PAYMENT_EVENTS), 3, (short) 1);
+        }
     }
 
     /** Shared by every test class in the context; lives for the whole test JVM. */

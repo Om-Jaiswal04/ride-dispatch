@@ -79,7 +79,8 @@ final class RideDtos {
             @Nullable MoneyDto cancellationFee,
             @Nullable LocationDto end,
             @Nullable String startCode,
-            @Nullable UUID quoteId) {
+            @Nullable UUID quoteId,
+            @Nullable String paymentStatus) {
 
         /** Driver/other views: never include the start code. */
         static RideResponse of(Trip trip) {
@@ -97,7 +98,8 @@ final class RideDtos {
                     s.cancellationFee() == null ? null : MoneyDto.of(s.cancellationFee()),
                     s.endLocation() == null ? null : LocationDto.of(s.endLocation()),
                     forRider ? s.startCode() : null,
-                    s.quoteId());
+                    s.quoteId(),
+                    s.paymentStatus());
         }
     }
 

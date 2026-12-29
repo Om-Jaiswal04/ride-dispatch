@@ -102,7 +102,7 @@ class TripStateMachinePropertiesTest {
         return new Trip.Snapshot(s.id(), s.riderId(), s.cityId(), s.vehicleType(), s.pickup(), s.dropoff(), s.estimatedFare(),
                 s.surgeMultiplier(), s.requestedAt(), s.version(), s.status(), s.driverId(), s.finalFare(), s.assignedAt(),
                 s.arrivedAt(), s.startedAt(), s.completedAt(), s.cancelledAt(), s.cancelledBy(), s.cancelReason(),
-                s.startCode(), failures, s.cancellationFee(), s.endLocation(), s.quoteId(), s.pickupCell(), s.fareCard());
+                s.startCode(), failures, s.cancellationFee(), s.endLocation(), s.quoteId(), s.pickupCell(), s.fareCard(), s.paymentStatus());
     }
 
     private static void checkInvariants(Trip trip) {

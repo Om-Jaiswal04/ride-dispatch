@@ -41,6 +41,9 @@ class JdbcTripRepository implements TripRepository {
             completed_at, cancelled_at, cancelled_by, cancel_reason, version, start_code, start_code_failures,
             cancellation_fee, end_lat, end_lng, quote_id, pickup_h3, fare_base, fare_per_km, fare_minimum, road_factor""";
 
+    /** Read-only for the aggregate: written by {@link #recordPaymentStatus} only. */
+    private static final String SELECT_COLUMNS = COLUMNS + ", payment_status";
+
     private static final String ACTIVE = "('SEARCHING', 'DRIVER_ASSIGNED', 'DRIVER_ARRIVED', 'IN_PROGRESS')";
 
     private final JdbcClient jdbc;
@@ -98,19 +101,19 @@ class JdbcTripRepository implements TripRepository {
 
     @Override
     public Optional<Trip> findById(UUID id) {
-        return jdbc.sql("SELECT " + COLUMNS + " FROM trips WHERE id = :id").param("id", id)
+        return jdbc.sql("SELECT " + SELECT_COLUMNS + " FROM trips WHERE id = :id").param("id", id)
                 .query(JdbcTripRepository::map).optional();
     }
 
     @Override
     public Optional<Trip> findActiveByRider(UUID riderId) {
-        return jdbc.sql("SELECT " + COLUMNS + " FROM trips WHERE rider_id = :riderId AND status IN " + ACTIVE)
+        return jdbc.sql("SELECT " + SELECT_COLUMNS + " FROM trips WHERE rider_id = :riderId AND status IN " + ACTIVE)
                 .param("riderId", riderId).query(JdbcTripRepository::map).optional();
     }
 
     @Override
     public List<Trip> findSearchingRequestedBefore(Instant cutoff, int limit) {
-        return jdbc.sql("SELECT " + COLUMNS + " FROM trips WHERE status = 'SEARCHING' AND requested_at < :cutoff "
+        return jdbc.sql("SELECT " + SELECT_COLUMNS + " FROM trips WHERE status = 'SEARCHING' AND requested_at < :cutoff "
                         + "ORDER BY requested_at LIMIT :limit")
                 .param("cutoff", utc(cutoff)).param("limit", limit).query(JdbcTripRepository::map).list();
     }
@@ -120,12 +123,22 @@ class JdbcTripRepository implements TripRepository {
         // UUIDv7 ids sort by creation time and PostgreSQL compares UUIDs bytewise, so "id < cursor ORDER BY id DESC"
         // is a stable, index-only keyset pagination (no OFFSET, no duplicate/missing rows under concurrent inserts).
         if (before == null) {
-            return jdbc.sql("SELECT " + COLUMNS + " FROM trips WHERE rider_id = :riderId ORDER BY id DESC LIMIT :limit")
+            return jdbc.sql("SELECT " + SELECT_COLUMNS + " FROM trips WHERE rider_id = :riderId ORDER BY id DESC LIMIT :limit")
                     .param("riderId", riderId).param("limit", limit).query(JdbcTripRepository::map).list();
         }
-        return jdbc.sql("SELECT " + COLUMNS + " FROM trips WHERE rider_id = :riderId AND id < :before ORDER BY id DESC LIMIT :limit")
+        return jdbc.sql("SELECT " + SELECT_COLUMNS + " FROM trips WHERE rider_id = :riderId AND id < :before ORDER BY id DESC LIMIT :limit")
                 .param("riderId", riderId).param("before", before).param("limit", limit)
                 .query(JdbcTripRepository::map).list();
+    }
+
+    @Override
+    public boolean recordPaymentStatus(UUID tripId, String status) {
+        // Forward only: AUTHORIZED (1) < a final status (2); a redelivered older event never regresses it.
+        return jdbc.sql("""
+                        UPDATE trips SET payment_status = :status
+                         WHERE id = :id
+                           AND (payment_status IS NULL OR (payment_status = 'AUTHORIZED' AND :status <> 'AUTHORIZED'))""")
+                .param("status", status).param("id", tripId).update() == 1;
     }
 
     private void appendTransitions(Trip trip) {
@@ -231,7 +244,8 @@ class JdbcTripRepository implements TripRepository {
                 rs.getObject("quote_id", UUID.class),
                 rs.getString("pickup_h3"),
                 new FareCard(Money.of(rs.getBigDecimal("fare_base"), currency), Money.of(rs.getBigDecimal("fare_per_km"), currency),
-                        Money.of(rs.getBigDecimal("fare_minimum"), currency), rs.getBigDecimal("road_factor"))));
+                        Money.of(rs.getBigDecimal("fare_minimum"), currency), rs.getBigDecimal("road_factor")),
+                rs.getString("payment_status")));
     }
 
     private static Instant instant(ResultSet rs, String column) throws SQLException {

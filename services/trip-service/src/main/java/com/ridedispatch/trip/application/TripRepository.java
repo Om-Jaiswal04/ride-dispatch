@@ -9,6 +9,14 @@ import org.jspecify.annotations.Nullable;
 /** Persistence port for the trip aggregate. Saving a trip also appends its pending transitions to the audit trail. */
 public interface TripRepository {
 
+    /**
+     * Projects a payment outcome onto the trip, forward only (AUTHORIZED, then CAPTURED / VOIDED / FAILED).
+     *
+     * @return whether it changed
+     */
+    boolean recordPaymentStatus(UUID tripId, String status);
+
+
     /** @throws ActiveTripConflictException if the rider already has an active trip (unique index) */
     void insert(Trip trip);
 

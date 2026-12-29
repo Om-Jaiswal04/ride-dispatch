@@ -24,4 +24,6 @@ dependencies {
     testImplementation(testFixtures(project(":platform:common-jwt")))
     testImplementation(libs.archunit.junit5)
     testImplementation(libs.jqwik)
+    testImplementation(libs.awaitility)
+    testImplementation(libs.spring.boot.starter.kafka.test)
 }

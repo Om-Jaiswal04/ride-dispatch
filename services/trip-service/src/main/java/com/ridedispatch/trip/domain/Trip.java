@@ -41,6 +41,7 @@ public final class Trip {
     private final @Nullable UUID quoteId;
     private final @Nullable String pickupCell;
     private final FareCard fareCard;
+    private final @Nullable String paymentStatus;
     private final Instant requestedAt;
     private final long version;
 
@@ -73,6 +74,7 @@ public final class Trip {
         this.quoteId = s.quoteId();
         this.pickupCell = s.pickupCell();
         this.fareCard = Objects.requireNonNull(s.fareCard(), "fareCard");
+        this.paymentStatus = s.paymentStatus();
         this.requestedAt = Objects.requireNonNull(s.requestedAt(), "requestedAt");
         this.version = s.version();
         this.status = Objects.requireNonNull(s.status(), "status");
@@ -103,7 +105,7 @@ public final class Trip {
         Trip trip = new Trip(new Snapshot(id, riderId, cityId, vehicleType, pickup, dropoff, estimatedFare,
                 surgeMultiplier, now, 0, TripStatus.SEARCHING, null, null, null, null, null, null, null, null, null,
                 null, 0, null, null, Objects.requireNonNull(quoteId, "quoteId"), Objects.requireNonNull(pickupCell, "pickupCell"),
-                fareCard));
+                fareCard, null));
         trip.pendingTransitions.add(new TripTransition(null, TripStatus.SEARCHING, Actor.RIDER, riderId, null, now));
         return trip;
     }
@@ -220,6 +222,12 @@ public final class Trip {
         }
     }
 
+    /** The platform cancels (e.g. the payment hold was declined). Allowed until the ride starts. */
+    public void cancelBySystem(String reason, Instant now) {
+        transition("cancel", TripStatus.CANCELLED, Actor.SYSTEM, null, reason, now);
+        markCancelled(Actor.SYSTEM, reason, now);
+    }
+
     /** Dispatch gave up: nobody accepted within the search window. */
     public void noDriverFound(Instant now) {
         transition("give up searching for", TripStatus.NO_DRIVER_FOUND, Actor.SYSTEM, null, null, now);
@@ -235,7 +243,7 @@ public final class Trip {
         return new Snapshot(id, riderId, cityId, vehicleType, pickup, dropoff, estimatedFare, surgeMultiplier,
                 requestedAt, version, status, driverId, finalFare, assignedAt, arrivedAt, startedAt, completedAt,
                 cancelledAt, cancelledBy, cancelReason, startCode, startCodeFailures, cancellationFee, endLocation,
-                quoteId, pickupCell, fareCard);
+                quoteId, pickupCell, fareCard, paymentStatus);
     }
 
     /** The fare for ending the ride at {@code end}: the trip's own rate card and surge, never today's rates. */
@@ -344,6 +352,8 @@ public final class Trip {
     public @Nullable UUID quoteId() { return quoteId; }
     public @Nullable String pickupCell() { return pickupCell; }
     public FareCard fareCard() { return fareCard; }
+    /** Latest payment outcome reported by payment-service (a projection; not part of the trip's own state machine). */
+    public @Nullable String paymentStatus() { return paymentStatus; }
     public Instant requestedAt() { return requestedAt; }
     public long version() { return version; }
     public TripStatus status() { return status; }
@@ -357,7 +367,7 @@ public final class Trip {
             @Nullable Instant arrivedAt, @Nullable Instant startedAt, @Nullable Instant completedAt,
             @Nullable Instant cancelledAt, @Nullable Actor cancelledBy, @Nullable String cancelReason,
             @Nullable String startCode, int startCodeFailures, @Nullable Money cancellationFee, @Nullable GeoPoint endLocation,
-            @Nullable UUID quoteId, @Nullable String pickupCell, FareCard fareCard) {
+            @Nullable UUID quoteId, @Nullable String pickupCell, FareCard fareCard, @Nullable String paymentStatus) {
 
         /** Never print the start code. */
         @Override
