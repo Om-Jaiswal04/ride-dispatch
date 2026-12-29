@@ -29,6 +29,7 @@ include(
     "services:api-gateway",
     "services:dispatch-service",
     "services:location-service",
+    "services:mock-psp",
     "services:pricing-service",
     "services:realtime-gateway",
     "services:user-service",
