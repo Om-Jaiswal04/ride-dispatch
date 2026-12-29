@@ -12,6 +12,7 @@ dependencies {
     implementation(libs.spring.cloud.starter.gateway.server.webflux)
     implementation(libs.spring.boot.starter.security.oauth2.resource.server)
     implementation(libs.spring.boot.starter.actuator)
+    implementation(libs.spring.boot.starter.data.redis.reactive)   // rate limiting (token buckets in Redis)
     runtimeOnly(libs.micrometer.registry.prometheus)
 
     testImplementation(platform(libs.spring.cloud.bom))

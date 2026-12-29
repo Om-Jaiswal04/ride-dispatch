@@ -61,8 +61,23 @@ class DispatchConfiguration {
     }
 
     @Bean
-    TripCommands tripCommands(HttpClient http, Downstream downstream, ServiceTokenProvider tokens, JsonMapper json) {
-        return new TripServiceClient(http, downstream.tripServiceUrl(), tokens, json, downstream.timeout());
+    TripCommands tripCommands(HttpClient http, Downstream downstream, ServiceTokenProvider tokens, JsonMapper json,
+            io.micrometer.core.instrument.MeterRegistry meters) {
+        io.github.resilience4j.circuitbreaker.CircuitBreaker breaker = io.github.resilience4j.circuitbreaker.CircuitBreaker.of(
+                "trip-service", TripServiceClient.defaultBreakerConfig());
+        // 0 closed, 1 open, 2 half-open (alert on > 0); transitions are logged.
+        io.micrometer.core.instrument.Gauge.builder("dispatch.trip.breaker.state", breaker, b -> switch (b.getState()) {
+                    case CLOSED -> 0;
+                    case OPEN, FORCED_OPEN -> 1;
+                    default -> 2;
+                }).description("Circuit breaker on dispatch -> trip-service").register(meters);
+        io.micrometer.core.instrument.Counter rejected = io.micrometer.core.instrument.Counter.builder("dispatch.trip.breaker.rejected")
+                .description("Calls not made because the breaker was open").register(meters);
+        breaker.getEventPublisher()
+                .onCallNotPermitted(e -> rejected.increment())
+                .onStateTransition(e -> org.slf4j.LoggerFactory.getLogger(TripServiceClient.class)
+                        .warn("Circuit breaker to trip-service: {}", e.getStateTransition()));
+        return new TripServiceClient(http, downstream.tripServiceUrl(), tokens, json, downstream.timeout(), breaker);
     }
 
     /**

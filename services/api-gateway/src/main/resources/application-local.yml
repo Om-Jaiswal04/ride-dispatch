@@ -1,0 +1,6 @@
+# Local development only: the simulator signs up and logs in thousands of accounts from one address.
+rd:
+  rate-limits:
+    auth:
+      per-second: 2000
+      burst: 4000

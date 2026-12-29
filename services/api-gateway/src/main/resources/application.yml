@@ -19,6 +19,41 @@ spring:
           # Locally the client is loopback; in Kubernetes set RD_TRUSTED_PROXIES to the ingress network.
           trusted-proxies: '${RD_TRUSTED_PROXIES:127\.0\.0\.1|0:0:0:0:0:0:0:1}'
           routes:
+            # Rate-limited entry points first (the first matching route wins). Token buckets live in Redis; if Redis is
+            # unreachable the limiter lets requests through (fail open) rather than take the API down. 429 on excess.
+            - id: auth-per-client
+              uri: ${rd.services.user-service-url}
+              predicates:
+                - Path=/api/v1/auth/login,/api/v1/auth/signup,/api/v1/auth/refresh
+                - Method=POST
+              filters:
+                - name: RequestRateLimiter
+                  args:
+                    key-resolver: "#{@clientAddressKeyResolver}"
+                    redis-rate-limiter.replenishRate: ${rd.rate-limits.auth.per-second:10}
+                    redis-rate-limiter.burstCapacity: ${rd.rate-limits.auth.burst:30}
+            - id: ride-requests-per-rider
+              uri: ${rd.services.trip-service-url}
+              predicates:
+                - Path=/api/v1/rides
+                - Method=POST
+              filters:
+                - name: RequestRateLimiter
+                  args:
+                    key-resolver: "#{@userKeyResolver}"
+                    redis-rate-limiter.replenishRate: ${rd.rate-limits.rides.per-second:1}
+                    redis-rate-limiter.burstCapacity: ${rd.rate-limits.rides.burst:5}
+            - id: quotes-per-rider
+              uri: ${rd.services.pricing-service-url}
+              predicates:
+                - Path=/api/v1/quotes
+                - Method=POST
+              filters:
+                - name: RequestRateLimiter
+                  args:
+                    key-resolver: "#{@userKeyResolver}"
+                    redis-rate-limiter.replenishRate: ${rd.rate-limits.quotes.per-second:2}
+                    redis-rate-limiter.burstCapacity: ${rd.rate-limits.quotes.burst:10}
             - id: user-service
               uri: ${rd.services.user-service-url}
               predicates:
@@ -45,6 +80,11 @@ spring:
                 - Path=/api/v1/offers/**
           # Deliberately no route for /internal/** (service-to-service commands): unreachable from outside.
 
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+
 server:
   port: ${PORT:8080}
   shutdown: graceful
@@ -58,6 +98,11 @@ management:
     health:
       probes:
         enabled: true
+  health:
+    redis:
+      # Redis only backs rate limiting, which fails open. A Redis outage must not mark the gateway unhealthy/unready
+      # (that would turn a non-critical dependency into a full outage). Its errors show in logs and metrics instead.
+      enabled: false
   metrics:
     tags:
       application: ${spring.application.name}
