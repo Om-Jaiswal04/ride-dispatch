@@ -94,6 +94,7 @@ flowchart TB
 | Rider push (`/ws/rider`: `TRIP_UPDATE` from trip events, `DRIVER_LOCATION` from ping forwarding), OPERATOR role + live map | 4 | ✅ Done (ADR-0018) |
 | pricing-service: signed quotes (ADR-0012), quote-only ride requests, locked rate cards | 5 | ✅ Done |
 | Surge: H3 cells (ADR-0003), per-city Kafka Streams processor, supply sampling, Redis read path (ADR-0019) | 5 | ✅ Done |
+| payment-service (intents, leasing worker, reconciliation — ADR-0020), mock provider, shared outbox; failed hold cancels the trip | 6 | ✅ Done |
 | pricing-service | 5 | — |
 | payment-service | 6 | — |
 
@@ -225,6 +226,30 @@ sequenceDiagram
     S->>S: punctuate: 5-min demand / supply → clamp → EMA → spill to neighbours
     S-)K: surge.v1 {cell, multiplier} (each interval while surging; one 1.00 when it ends)
     K-)P: listener → SET surge:{city}:<cell> EX 180 (or DEL)
+```
+
+### Payments (Phase 6)
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant K as Kafka
+    participant I as payment-service: intents
+    participant DB as payments_db
+    participant W as payment-service: worker
+    participant PSP as payment provider
+    participant T as trip-service
+    K-)I: TripRequested / TripCompleted / TripCancelled (at least once)
+    I->>DB: TX: inbox(event id) + intent (hold / capture / void), due now
+    W->>DB: TX 1: claim due (SKIP LOCKED) + lease; mark operation IN FLIGHT
+    W->>PSP: operation, Idempotency-Key trip:<id>:<op> (no TX open)
+    alt answered
+        W->>DB: TX 2: lease still mine? apply result + outbox event
+    else timeout / crash
+        Note over W,DB: still in flight → next round: GET /v1/operations/{key} (reconcile), never a blind retry
+    end
+    DB-)K: outbox → payment.events.v1 (PaymentAuthorized / Captured / Voided / Failed)
+    K-)T: PaymentFailed(AUTHORIZE) → cancel trip (SYSTEM) → TripCancelled → dispatch releases the driver
 ```
 
 ## Cross-cutting conventions (already enforced)

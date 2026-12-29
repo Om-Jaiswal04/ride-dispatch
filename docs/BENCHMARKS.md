@@ -221,3 +221,37 @@ What the runs taught:
 - **Decay without any traffic.** After run 1 the fleet went offline (sampled supply 0) while 43 cells were still
   surging. All of them were cleared from Redis about 87 s after the last demand left the window: one 1.00 each, then
   DEL.
+
+## Phase 6 — payments under a faulty provider (2026-12-29)
+
+All 8 services plus the mock provider. payment-service holds `estimate × 1.20` at request and captures the final
+fare (or a late-cancellation fee) at the end, or voids the hold. The provider was configured to misbehave:
+- 30 ms latency;
+- **5%** of requests answered 503 before processing;
+- **3%** that **succeed but answer after 5 s** (the client times out at 3 s);
+- **3%** of riders always declined.
+
+Simulator: 300 drivers, 150 STEADY riders (mean gap 2 min), 10 minutes plus 3 minutes of drain. Afterwards
+`scripts/check_payments.py` compares trips_db, payments_db and the provider's own ledger, and
+`scripts/check_dispatch_consistency.py` compares trips_db with Redis.
+
+| Result | |
+|---|---|
+| Trips / payments / provider holds | 283 / 283 / 246 |
+| Completed → captured exactly `min(final fare, hold)`, at the provider too | **216 / 216** (0 shortfalls) |
+| Declined holds → trip cancelled by the platform | 37 (7 distinct riders who kept re-requesting); 2 had a driver assigned, both released |
+| Cancelled in the free window → hold voided | 2 |
+| Still riding at the end → hold in place | 28 |
+| Provider calls answered 503 → retried with backoff | 20 (14 authorize, 6 capture) |
+| **Succeeded but timed out → reconciled by key, not repeated** | **11** (7 authorize, 4 capture): every one `EXECUTE UNKNOWN` then `RECONCILE SUCCEEDED` |
+| Holds at the provider = direct successes + reconciled | 246 = 239 + 7 — no authorization executed twice |
+| Captures executed per hold | ≤ 1 for every hold |
+| Total captured: payments_db = provider ledger | ₹24,202.40 = ₹24,202.40 |
+| Time from request to the hold decision p50 / p95 / max | 158 ms / 1.9 s / 4.3 s (the tail is 503 backoff and reconciliation) |
+| Client errors / money consistency / dispatch consistency | 0 / ✅ / ✅ |
+
+Proof beyond this run (in CI): `PaymentSagaProperties` runs 400 random scenarios against the provider's real ledger,
+with faults, **worker crashes after the provider answered**, and redelivery. It checks one hold per trip, one capture
+per hold, the exact amount charged and every other hold released. It is mutation-checked: per-attempt idempotency keys
+produce a double hold, and voiding a hold that is in doubt leaves money held.
+`PaymentServiceIntegrationTest` shows 5 competing workers making exactly one provider call per operation.

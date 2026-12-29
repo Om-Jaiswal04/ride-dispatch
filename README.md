@@ -24,6 +24,7 @@ Gradle 9.9 · Testcontainers 2 · Docker Compose → Kubernetes
 | 3 — Dispatch core | dispatch-service, transactional outbox, atomic driver reservation, offers, service identity | ✅ Complete — 1,000 riders × 300 drivers, 0 double assignments ([benchmarks](docs/BENCHMARKS.md)) |
 | 4 — Trip lifecycle | arrive / start code / complete, fees, re-dispatch, rider push, live ops map | ✅ Complete — 300 full trips, driver position to rider in 13 ms p50 ([benchmarks](docs/BENCHMARKS.md)) |
 | 5 — Pricing & surge | pricing-service, HMAC-signed quotes, Kafka Streams surge over H3 cells | ✅ Complete — rush-hour surge rises and decays; tampered quotes rejected ([benchmarks](docs/BENCHMARKS.md)) |
+| 6 — Payments saga | payment-service, mock provider with fault injection, reconciliation, failed hold cancels the trip | ✅ Complete — no double charge, proven by property test and a faulty-provider run ([benchmarks](docs/BENCHMARKS.md)) |
 
 See the [roadmap](docs/PLAN.md#16-phased-roadmap) and [implementation notes](docs/PLAN.md#162-implementation-log).
 
@@ -64,6 +65,8 @@ Each in its own terminal (`bootRun` uses the `local` profile: ephemeral signing 
 ./gradlew :services:user-service:bootRun    # :8081
 ./gradlew :services:trip-service:bootRun    # :8082
 ./gradlew :services:pricing-service:bootRun # :8087  (quotes + surge; rides are requested with a quote)
+./gradlew :services:mock-psp:run            # :8088  mock payment provider (faults: PUT /admin/faults)
+./gradlew :services:payment-service:bootRun # :8089  payment saga: hold at request, capture/void at the end
 ./gradlew :services:api-gateway:bootRun     # :8080  <- clients talk to this one
 
 ./gradlew :services:location-service:bootRun   # :8084
@@ -118,6 +121,7 @@ curl -s -X POST $GW/api/v1/rides -H "Authorization: Bearer $TOKEN" -H 'Idempoten
 | Drivers | `PUT/GET /api/v1/drivers/me/availability` (driver), `GET /api/v1/drivers/nearby?lat=&lng=&vehicleType=` (rider map) |
 | Driver WebSocket | `ws://localhost:8083/ws/driver` with `Authorization: Bearer …` (or `?access_token=`); send `{"type":"LOC","lat":..,"lng":..,"heading":..,"speed":..,"ts":..}` every ~4 s; receive `OFFER`, `OFFER_CLOSED`, `TRIP_UPDATE` |
 | Rider WebSocket | `ws://localhost:8083/ws/rider` (rider JWT); receive-only: `TRIP_UPDATE` `{tripId, event, status, at, ...}` on every status change and `DRIVER_LOCATION` `{tripId, driverId, lat, lng, heading, at}` while a driver is assigned; send `{"type":"PING"}` (→ `PONG`) at least every 60 s |
+| Payments | `GET /api/v1/payments/{tripId}` (the trip's rider, or OPERATOR) → `{status, authorized, captured, shortfall, failureReason, settling}`; rides also show `paymentStatus` |
 | Operations | `GET /api/v1/ops/drivers?city=blr` (OPERATOR): every on-shift driver with exact position, status and trip; live map at http://localhost:8080/ops/map.html |
 | Offers (driver) | `POST /api/v1/offers/{id}/accept` (200 ASSIGNED / 202 CONFIRMING / 409), `POST /api/v1/offers/{id}/decline`, `GET /api/v1/offers/current` |
 | Service tokens | `POST /api/v1/auth/token` (OAuth2 client credentials, form-encoded) — for services only |
@@ -127,7 +131,8 @@ Errors are always `application/problem+json` with a stable `code` (e.g. `RIDE_AL
 | Local endpoint | URL / address | Credentials |
 |---|---|---|
 | **API gateway** | http://localhost:8080 | JWT from `/api/v1/auth/login` |
-| user-service / trip-service / location-service / dispatch-service / pricing-service | http://localhost:8081 / :8082 / :8084 / :8086 / :8087 (direct; prefer the gateway) | JWT |
+| user-service / trip-service / location-service / dispatch-service / pricing-service / payment-service | http://localhost:8081 / :8082 / :8084 / :8086 / :8087 / :8089 (direct; prefer the gateway) | JWT |
+| Mock payment provider | http://localhost:8088 (`/v1/**` needs `Bearer sk_local_mock`; `/admin/faults`, `/admin/ledger`) | local only |
 | realtime-gateway (WebSocket) | ws://localhost:8083/ws/driver, ws://localhost:8083/ws/rider | driver / rider JWT |
 | **Operations map** | http://localhost:8080/ops/map.html | `ops@ride-dispatch.local` / `ops-local-password` (local profile only) |
 | PostgreSQL | `localhost:5432` — `users_db`, `trips_db`, `payments_db` | one role per service, e.g. `trip_service` / `trip_service` |
@@ -153,6 +158,7 @@ platform/
   common-test/          Testcontainers configs, MutableClock, HttpTestClient
   driver-state/         Live driver state in Redis: key schema + the Lua scripts that are the only way to change it
   quote/                Signed fare quotes (HMAC token format, key rotation) shared by pricing and trip services
+  outbox/               Transactional outbox writer + ordered relay, shared by trip and payment services
 services/
   api-gateway/          Spring Cloud Gateway (WebFlux): routing, edge JWT check, edge Problem Details
   user-service/         Accounts, bcrypt, RS256 access tokens, rotating refresh tokens, JWKS
@@ -161,6 +167,8 @@ services/
   realtime-gateway/     Driver WebSocket edge (WebFlux): auth, validation, throttling → Kafka; pushes offers
   dispatch-service/     Matching: sessions, rings, atomic reservation, offers, assignment via trip-service
   pricing-service/      Quotes (H3 cell, rate card, surge, ETA), supply sampling, Kafka Streams surge topology
+  payment-service/      Payment saga: intents from trip events, leasing worker, reconciliation, outbox
+  mock-psp/             Mock card provider (JDK HTTP server): idempotent ledger, lookups, fault injection
 simulator/              Thousands of simulated drivers through the public APIs (virtual threads)
 scripts/                End-to-end smoke test, dispatch consistency checker, ignored-sources guard
 infra/

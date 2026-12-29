@@ -791,6 +791,7 @@ written.** Observability starts in Phase 0, not Phase 7.
 | 3 | ✅ Complete | 335 tests incl. the 1,000 × 300 concurrency showcase (mutation-checked); 4 full-system runs, every one consistent between trips_db and Redis; time-to-first-offer p99 0.71 s with supply ≥ demand — see [BENCHMARKS.md](BENCHMARKS.md) |
 | 4 | ✅ Complete | 371 tests (start-code lockout, fees, re-dispatch, release-on-completion, idle-close race — mutation-checked where it matters; V3 migration tested on populated data); 300 trips completed end to end by simulator v3 with 0 client errors, consistent; `DRIVER_LOCATION` to the rider p50 13 ms / p99 17 ms; ops map snapshots verified moving — see [BENCHMARKS.md](BENCHMARKS.md) |
 | 5 | ✅ Complete | 411 tests (quote tamper property test, TopologyTestDriver with a controlled clock — mutation-checked, full Kafka+Redis surge pipeline, V4 migration on populated data); rush-hour run: surge first rises 30 s after demand concentrates, peaks at the 3.00 cap, back to 1.00 6¼ min after; control point stays ≤ 1.28 during the rush; tampered quote rejected end to end — see [BENCHMARKS.md](BENCHMARKS.md) |
+| 6 | ✅ Complete | 451 tests (saga property test over 400 scenarios with crashes/faults/redelivery against the provider's ledger — mutation-checked; integration: succeeded-but-timed-out capture and hold reconciled, 5 competing workers → one call per operation; failed hold cancels the trip and releases the driver); faulty-provider run: 216/216 captures exact, 11 timeouts-after-success reconciled, provider ledger = payments_db — see [BENCHMARKS.md](BENCHMARKS.md) |
 
 ### 16.2 Implementation log
 
@@ -884,6 +885,22 @@ is the delta.)
 - **Surge read path:** Redis `surge:{city}:<cell>` with a TTL, refreshed by republishing every interval. Values older
   than the TTL are ignored, so a stopped topology or a replayed topic cannot leave stale surge behind.
 - **ETA** in the quote = nearest available driver of that type × road factor / 6 m/s (no routing yet).
+
+**Phase 6**
+- **Consumers record intents, a worker calls the provider** instead of calling the provider from the event consumer:
+  leasing (`SKIP LOCKED`), no transaction during the call, reconciliation by idempotency key for unknown outcomes →
+  [ADR-0020](adr/0020-payment-intents-worker-reconciliation.md). Retries are exponential up to 30 s; an operation is
+  given up only after 8 attempts that certainly did not execute; unknown outcomes are reconciled until known.
+- **Capture above the hold:** capture the hold and record the shortfall (no incremental authorization; dunning out
+  of scope). Hold = estimate × 1.20 as planned.
+- **A failed hold cancels the trip only before it starts** (SYSTEM, no fee); a ride under way is settled afterwards.
+  "Trip flagged PAYMENT_PENDING" became a forward-only `payment_status` projection on the trip.
+- **The mock provider is a separate, framework-free process** (JDK HTTP server) whose ledger the property test drives
+  in-process. It is idempotent per key, supports lookups, and has scripted or probabilistic faults including
+  timeout-after-success.
+- **The outbox moved to `platform/outbox`**, shared by trip and payment services.
+- payment-service's consumer group starts at the **latest** offset: a newly deployed payment service must not
+  authorize and capture a week of historical trips.
 
 **Gotchas found by tests (worth knowing)**
 - JDK `Instant.now()` has nanosecond resolution, PostgreSQL `timestamptz` microseconds, and pgjdbc rounds half-up: a
