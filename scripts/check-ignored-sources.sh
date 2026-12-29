@@ -15,7 +15,7 @@ if [[ -n "$hidden" ]]; then
 fi
 
 ignored=$(git ls-files --others --ignored --exclude-standard \
-  | grep -vE '(^|/)(build|\.gradle|\.kotlin|\.idea|out|bin)/|\.jqwik-database$|(^|/)\.env' || true)
+  | grep -vE '(^|/)(build|\.gradle|\.kotlin|\.idea|out|bin|__pycache__)/|\.jqwik-database$|(^|/)\.env' || true)
 if [[ -n "$ignored" ]]; then
   echo "ERROR: these files exist but are ignored by git (they would never be committed):" >&2
   echo "$ignored" >&2

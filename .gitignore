@@ -31,3 +31,7 @@ Thumbs.db
 .env
 .env.*
 *.local.yml
+
+# Python bytecode (scripts/)
+__pycache__/
+*.pyc
