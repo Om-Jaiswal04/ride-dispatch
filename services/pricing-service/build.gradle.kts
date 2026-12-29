@@ -5,6 +5,7 @@ plugins {
 description = "Fare quotes (signed, ADR-0012) and surge pricing per H3 cell (Kafka Streams)."
 
 dependencies {
+    implementation(project(":platform:common-observability"))
     implementation(project(":platform:common-domain"))
     implementation(project(":platform:common-events"))
     implementation(project(":platform:common-web"))

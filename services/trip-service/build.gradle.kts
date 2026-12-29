@@ -5,6 +5,7 @@ plugins {
 description = "Trip lifecycle: the trip state machine and source of truth for every ride."
 
 dependencies {
+    implementation(project(":platform:common-observability"))
     implementation(project(":platform:common-domain"))
     implementation(project(":platform:common-web"))
     implementation(project(":platform:common-security"))

@@ -23,6 +23,7 @@ include(
     "platform:common-jwt",
     "platform:common-security",
     "platform:common-test",
+    "platform:common-observability",
     "platform:driver-state",
     "platform:outbox",
     "platform:quote",

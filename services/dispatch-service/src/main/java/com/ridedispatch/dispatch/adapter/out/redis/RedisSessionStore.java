@@ -59,6 +59,19 @@ class RedisSessionStore implements SessionStore {
     }
 
     @Override
+    public void rememberTrace(String city, UUID tripId, @org.jspecify.annotations.Nullable String traceparent) {
+        if (traceparent != null) {
+            redis.opsForHash().put(sessionKey(city, tripId), "trace", traceparent);   // dies with the session hash
+        }
+    }
+
+    @Override
+    public @org.jspecify.annotations.Nullable String trace(String city, UUID tripId) {
+        Object value = redis.opsForHash().get(sessionKey(city, tripId), "trace");
+        return value == null ? null : value.toString();
+    }
+
+    @Override
     public boolean createIfAbsent(DispatchSession s, Set<UUID> excludedDrivers) {
         Boolean created = redis.opsForHash().putIfAbsent(sessionKey(s.cityId(), s.tripId()), "status", s.status().name());
         if (!Boolean.TRUE.equals(created)) {

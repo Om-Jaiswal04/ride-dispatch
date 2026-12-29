@@ -6,6 +6,7 @@ description = "Transactional outbox (ADR-0005): write events in the business tra
 
 dependencies {
     api(project(":platform:common-events"))
+    api(project(":platform:common-observability"))
     api(libs.spring.boot.starter.jdbc)
     api(libs.spring.boot.starter.kafka)
     implementation(libs.micrometer.core)

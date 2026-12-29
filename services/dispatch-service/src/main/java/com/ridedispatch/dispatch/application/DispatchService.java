@@ -1,6 +1,7 @@
 package com.ridedispatch.dispatch.application;
 
 import com.ridedispatch.common.domain.GeoPoint;
+import com.ridedispatch.common.observability.StoredTraceContext;
 import com.ridedispatch.common.domain.Ids;
 import com.ridedispatch.common.events.TripEvents;
 import com.ridedispatch.common.web.error.ApiException;
@@ -48,6 +49,7 @@ public class DispatchService {
     private static final int MAX_CANDIDATES = 200;
     private static final int CONTENTION_ROUNDS = 5;
 
+    private final StoredTraceContext traces;
     private final SessionStore sessions;
     private final DriverStateRedis drivers;
     private final TripCommands trips;
@@ -68,7 +70,8 @@ public class DispatchService {
     private final Counter driversReleasedOnCompletion;
 
     public DispatchService(SessionStore sessions, DriverStateRedis drivers, TripCommands trips, Notifier notifier,
-            DispatchProperties properties, Clock clock, MeterRegistry meters) {
+            DispatchProperties properties, Clock clock, MeterRegistry meters, StoredTraceContext traces) {
+        this.traces = traces;
         this.sessions = sessions;
         this.drivers = drivers;
         this.trips = trips;
@@ -106,6 +109,7 @@ public class DispatchService {
                 GeoPoint.of(e.pickup().lat(), e.pickup().lng()), e.requestedAt(),
                 e.requestedAt().plus(properties.searchDeadline()), 0, Status.SEARCHING, null, null, 0);
         if (sessions.createIfAbsent(session, Set.of())) {
+            sessions.rememberTrace(e.cityId(), e.tripId(), traces.capture());   // the ride's trace, continued by every step
             sessions.scheduleAt(e.cityId(), e.tripId(), clock.instant());
         }
     }
@@ -120,6 +124,7 @@ public class DispatchService {
                     GeoPoint.of(e.pickup().lat(), e.pickup().lng()), e.at(), now.plus(properties.searchDeadline()), 0,
                     Status.SEARCHING, null, null, 0);
             sessions.createIfAbsent(session, Set.of(e.previousDriverId()));
+            sessions.rememberTrace(e.cityId(), e.tripId(), traces.capture());
             sessions.scheduleAt(e.cityId(), e.tripId(), now);
             return null;
         });
@@ -173,10 +178,10 @@ public class DispatchService {
 
     /** Runs one step of a due session (called by the due-queue poller). */
     public void advance(String city, UUID tripId) {
-        sessions.withLock(city, tripId, () -> {
+        traces.continueAs(sessions.trace(city, tripId), "dispatch step", () -> sessions.withLock(city, tripId, () -> {
             step(city, tripId);
             return null;
-        });
+        }));
     }
 
     private void step(String city, UUID tripId) {
@@ -379,7 +384,8 @@ public class DispatchService {
             case CLOSED, DRIVER_GONE -> throw offerClosed();
             case OK -> {
                 UUID tripId = java.util.Objects.requireNonNull(result.tripId());
-                yield sessions.withLock(city, tripId, () -> {
+                // The driver's request is its own trace; link it to the ride's so one can be reached from the other.
+                yield traces.linkedTo(sessions.trace(city, tripId), "accept offer", () -> sessions.withLock(city, tripId, () -> {
                     Optional<DispatchSession> loaded = sessions.load(city, tripId);
                     if (loaded.isPresent() && loaded.get().status() == Status.DONE) {
                         if (driverId.equals(loaded.get().driverId())) {
@@ -392,7 +398,7 @@ public class DispatchService {
                     DispatchSession confirming = base.with(Status.CONFIRMING, null, driverId);
                     sessions.save(confirming);
                     return confirm(confirming, now);
-                });
+                }));
             }
         };
     }

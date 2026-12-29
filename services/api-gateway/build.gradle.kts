@@ -5,6 +5,7 @@ plugins {
 description = "Edge: routes /api/** to services, validates JWTs, maps edge failures to Problem Details."
 
 dependencies {
+    implementation(project(":platform:common-observability"))
     implementation(platform(libs.spring.cloud.bom))
     implementation(project(":platform:common-jwt"))
 

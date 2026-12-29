@@ -39,11 +39,14 @@ public class HttpPspClient implements PspClient {
     private final JsonMapper json = JsonMapper.builder().build();
     private final MeterRegistry meters;
 
-    public HttpPspClient(URI base, String apiKey, Duration connectTimeout, Duration timeout, MeterRegistry meters) {
+    public HttpPspClient(URI base, String apiKey, Duration connectTimeout, Duration timeout, MeterRegistry meters,
+            io.micrometer.observation.ObservationRegistry observations) {
         this.base = base;
         this.bearer = "Bearer " + apiKey;
         this.timeout = timeout;
-        this.http = HttpClient.newBuilder().connectTimeout(connectTimeout).build();
+        HttpClient client = HttpClient.newBuilder().connectTimeout(connectTimeout).build();
+        this.http = io.micrometer.java11.instrument.binder.jdk.MicrometerHttpClient.instrumentationBuilder(client, meters)
+                .observationRegistry(observations).build();
         this.meters = meters;
     }
 

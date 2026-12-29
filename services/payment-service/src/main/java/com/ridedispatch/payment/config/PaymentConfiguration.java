@@ -60,20 +60,20 @@ class PaymentConfiguration {
     }
 
     @Bean
-    PspClient pspClient(PaymentSettings settings, MeterRegistry meters) {
+    PspClient pspClient(PaymentSettings settings, MeterRegistry meters, io.micrometer.observation.ObservationRegistry observations) {
         PaymentSettings.Psp psp = settings.psp();
-        return new HttpPspClient(psp.baseUrl(), psp.apiKey(), psp.connectTimeout(), psp.timeout(), meters);
+        return new HttpPspClient(psp.baseUrl(), psp.apiKey(), psp.connectTimeout(), psp.timeout(), meters, observations);
     }
 
     @Bean
-    OutboxWriter outboxWriter(JdbcClient jdbc, JsonMapper json) {
-        return new OutboxWriter(jdbc, json);
+    OutboxWriter outboxWriter(JdbcClient jdbc, JsonMapper json, com.ridedispatch.common.observability.StoredTraceContext traces) {
+        return new OutboxWriter(jdbc, json, traces);
     }
 
     @Bean
     OutboxRelay outboxRelay(JdbcClient jdbc, KafkaTemplate<String, String> kafka, PlatformTransactionManager tx, Clock clock,
-            MeterRegistry meters) {
-        return new OutboxRelay(jdbc, kafka, tx, clock, meters, Topics.PAYMENT_EVENTS, OUTBOX_LOCK_KEY);
+            MeterRegistry meters, com.ridedispatch.common.observability.StoredTraceContext traces) {
+        return new OutboxRelay(jdbc, kafka, tx, clock, meters, Topics.PAYMENT_EVENTS, OUTBOX_LOCK_KEY, traces);
     }
 
     @Bean

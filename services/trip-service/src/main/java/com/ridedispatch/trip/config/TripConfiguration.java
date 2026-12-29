@@ -38,8 +38,8 @@ class TripConfiguration {
     static final long OUTBOX_LOCK_KEY = 0x7269_6465_6f75_7462L;
 
     @Bean
-    OutboxWriter outboxWriter(JdbcClient jdbc, JsonMapper json) {
-        return new OutboxWriter(jdbc, json);
+    OutboxWriter outboxWriter(JdbcClient jdbc, JsonMapper json, com.ridedispatch.common.observability.StoredTraceContext traces) {
+        return new OutboxWriter(jdbc, json, traces);
     }
 
     @Bean
@@ -49,8 +49,8 @@ class TripConfiguration {
 
     @Bean
     OutboxRelay outboxRelay(JdbcClient jdbc, KafkaTemplate<String, String> kafka, PlatformTransactionManager tx, Clock clock,
-            MeterRegistry meters) {
-        return new OutboxRelay(jdbc, kafka, tx, clock, meters, Topics.TRIP_EVENTS, OUTBOX_LOCK_KEY);
+            MeterRegistry meters, com.ridedispatch.common.observability.StoredTraceContext traces) {
+        return new OutboxRelay(jdbc, kafka, tx, clock, meters, Topics.TRIP_EVENTS, OUTBOX_LOCK_KEY, traces);
     }
 
     /** Poison payment events go to payment.events.v1.DLT; anything else (database down) is retried with backoff. */

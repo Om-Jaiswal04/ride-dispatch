@@ -46,9 +46,13 @@ class DispatchConfiguration {
         return new DriverStateRedis(redis);
     }
 
+    /** Instrumented: client spans, and the trace context travels in a W3C traceparent header. */
     @Bean
-    HttpClient downstreamHttpClient() {
-        return HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(1)).build();
+    HttpClient downstreamHttpClient(io.micrometer.core.instrument.MeterRegistry meters,
+            io.micrometer.observation.ObservationRegistry observations) {
+        HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(1)).build();
+        return io.micrometer.java11.instrument.binder.jdk.MicrometerHttpClient.instrumentationBuilder(client, meters)
+                .observationRegistry(observations).build();
     }
 
     @Bean

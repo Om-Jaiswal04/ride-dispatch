@@ -10,6 +10,8 @@ dependencies {
     implementation(project(":platform:common-web"))
     implementation(project(":platform:common-security"))
     implementation(project(":platform:driver-state"))
+    implementation(project(":platform:common-observability"))
+    implementation(libs.micrometer.java11)
 
     implementation(libs.spring.boot.starter.data.redis)
     implementation(libs.spring.boot.starter.kafka)

@@ -5,6 +5,7 @@ plugins {
 description = "Driver WebSocket edge: authenticated connections, ping validation/throttling, publish to Kafka."
 
 dependencies {
+    implementation(project(":platform:common-observability"))
     implementation(project(":platform:common-events"))
     implementation(project(":platform:common-jwt"))
 

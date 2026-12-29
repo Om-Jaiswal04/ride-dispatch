@@ -5,6 +5,7 @@ plugins {
 description = "Live driver state: availability, location ingest from Kafka into Redis GEO, stale sweeping, nearby search."
 
 dependencies {
+    implementation(project(":platform:common-observability"))
     implementation(project(":platform:common-domain"))
     implementation(project(":platform:common-events"))
     implementation(project(":platform:common-web"))

@@ -11,6 +11,12 @@ import java.util.function.Supplier;
 /** Port: dispatch sessions, their due queue and per-session locks (Redis). */
 public interface SessionStore {
 
+    /** Stores the trace the session belongs to (W3C traceparent), so later steps continue it. */
+    void rememberTrace(String city, UUID tripId, @org.jspecify.annotations.Nullable String traceparent);
+
+    /** The trace stored with the session, if any. */
+    @org.jspecify.annotations.Nullable String trace(String city, UUID tripId);
+
     /** Creates the session unless one exists (duplicate events); returns whether it was created. */
     boolean createIfAbsent(DispatchSession session, Set<UUID> excludedDrivers);
 

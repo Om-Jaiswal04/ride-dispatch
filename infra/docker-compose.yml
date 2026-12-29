@@ -116,11 +116,34 @@ services:
       - "host.docker.internal:host-gateway"
     restart: unless-stopped
 
+  tempo:
+    image: grafana/tempo:2.10.11
+    profiles: ["obs"]
+    command: ["-config.file=/etc/tempo.yml"]
+    ports:
+      - "127.0.0.1:3200:3200"   # query API
+      - "127.0.0.1:4318:4318"   # OTLP/HTTP traces from the services (RD_OTLP_TRACES_ENDPOINT)
+    volumes:
+      - ./tempo/tempo.yml:/etc/tempo.yml:ro
+    tmpfs:
+      - /var/tempo:mode=1777   # Tempo runs as a non-root user
+    restart: unless-stopped
+
+  loki:
+    image: grafana/loki:3.7.11
+    profiles: ["obs"]
+    command: ["-config.file=/etc/loki/local-config.yaml"]
+    ports:
+      - "127.0.0.1:3100:3100"   # OTLP log push (/otlp/v1/logs, RD_OTLP_LOGS_ENDPOINT) and query API
+    restart: unless-stopped
+
   grafana:
     image: grafana/grafana:13.4.1
     profiles: ["obs"]
     depends_on:
       - prometheus
+      - tempo
+      - loki
     ports:
       - "127.0.0.1:3000:3000"
     environment:

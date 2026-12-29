@@ -5,6 +5,7 @@ plugins {
 description = "Identity: rider/driver accounts, login, RS256 access tokens, rotating refresh tokens, JWKS."
 
 dependencies {
+    implementation(project(":platform:common-observability"))
     implementation(project(":platform:common-domain"))
     implementation(project(":platform:common-web"))
     implementation(project(":platform:common-security"))

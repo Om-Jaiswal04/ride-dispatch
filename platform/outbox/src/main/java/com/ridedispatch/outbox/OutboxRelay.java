@@ -1,6 +1,7 @@
 package com.ridedispatch.outbox;
 
 import com.ridedispatch.common.events.EventHeaders;
+import com.ridedispatch.common.observability.StoredTraceContext;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -44,13 +45,15 @@ public class OutboxRelay {
     private static final Logger log = LoggerFactory.getLogger(OutboxRelay.class);
     private static final int BATCH = 200;
 
-    private record Row(long position, UUID eventId, UUID aggregateId, String eventType, String payload) {
+    private record Row(long position, UUID eventId, UUID aggregateId, String eventType, String payload,
+            @org.jspecify.annotations.Nullable String traceparent) {
     }
 
     private final JdbcClient jdbc;
     private final KafkaTemplate<String, String> kafka;
     private final String topic;
     private final long lockKey;
+    private final StoredTraceContext traces;
     private final TransactionTemplate tx;
     private final Clock clock;
     private final Counter published;
@@ -60,9 +63,12 @@ public class OutboxRelay {
     /**
      * @param topic   where this service's events go
      * @param lockKey PostgreSQL advisory-lock key, unique per service database (any constant)
+     * @param traces  each row is published in a child span of the trace stored with it (the request that wrote it),
+     *                so one trace runs from the request through Kafka to every consumer
      */
     public OutboxRelay(JdbcClient jdbc, KafkaTemplate<String, String> kafka, PlatformTransactionManager transactionManager,
-            Clock clock, MeterRegistry meters, String topic, long lockKey) {
+            Clock clock, MeterRegistry meters, String topic, long lockKey, StoredTraceContext traces) {
+        this.traces = traces;
         this.jdbc = jdbc;
         this.kafka = kafka;
         this.topic = topic;
@@ -93,11 +99,12 @@ public class OutboxRelay {
             if (!Boolean.TRUE.equals(locked)) {
                 return 0;
             }
-            List<Row> rows = jdbc.sql("SELECT position, event_id, aggregate_id, event_type, payload::text AS payload "
+            List<Row> rows = jdbc.sql("SELECT position, event_id, aggregate_id, event_type, payload::text AS payload, traceparent "
                             + "FROM outbox WHERE published_at IS NULL ORDER BY position LIMIT :limit")
                     .param("limit", BATCH)
                     .query((rs, i) -> new Row(rs.getLong("position"), rs.getObject("event_id", UUID.class),
-                            rs.getObject("aggregate_id", UUID.class), rs.getString("event_type"), rs.getString("payload")))
+                            rs.getObject("aggregate_id", UUID.class), rs.getString("event_type"), rs.getString("payload"),
+                            rs.getString("traceparent")))
                     .list();
             if (rows.isEmpty()) {
                 return 0;
@@ -107,7 +114,7 @@ public class OutboxRelay {
                 ProducerRecord<String, String> record = new ProducerRecord<>(topic, row.aggregateId().toString(), row.payload());
                 record.headers().add(EventHeaders.EVENT_ID, row.eventId().toString().getBytes(StandardCharsets.UTF_8));
                 record.headers().add(EventHeaders.EVENT_TYPE, row.eventType().getBytes(StandardCharsets.UTF_8));
-                sends.add(kafka.send(record));
+                sends.add(traces.continueAs(row.traceparent(), "outbox publish " + row.eventType(), () -> kafka.send(record)));
             }
             try {
                 CompletableFuture.allOf(sends.toArray(CompletableFuture[]::new)).get(30, TimeUnit.SECONDS);
