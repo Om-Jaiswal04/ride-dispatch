@@ -24,4 +24,5 @@ dependencies {
     testImplementation(libs.archunit.junit5)
     testImplementation(libs.spring.boot.starter.kafka.test)
     testImplementation(libs.awaitility)
+    testImplementation(libs.jqwik)
 }

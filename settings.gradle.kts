@@ -37,4 +37,5 @@ include(
     "services:user-service",
     "services:trip-service",
     "simulator",
+    "load-tests",
 )

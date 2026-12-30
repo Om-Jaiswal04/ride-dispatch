@@ -187,7 +187,8 @@ class LocationServiceIntegrationTest {
 
     @Test
     void shiftRulesAreEnforced() {
-        Response outside = setAvailability(driverToken, Map.of("status", "AVAILABLE", "location", Map.of("lat", 19.076, "lng", 72.877)));
+        // Delhi: no service area there
+        Response outside = setAvailability(driverToken, Map.of("status", "AVAILABLE", "location", Map.of("lat", 28.6139, "lng", 77.2090)));
         assertThat(outside.status()).isEqualTo(422);
         assertThat(outside.text("code")).isEqualTo("OUTSIDE_SERVICE_AREA");
 

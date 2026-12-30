@@ -68,3 +68,7 @@ rd:
         currency: INR
         bounds: { min-lat: 12.80, min-lng: 77.40, max-lat: 13.20, max-lng: 77.85 }
         cancellation-fee: 50.00
+      - id: bom
+        currency: INR
+        bounds: { min-lat: 18.85, min-lng: 72.75, max-lat: 19.30, max-lng: 73.10 }
+        cancellation-fee: 60.00

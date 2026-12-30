@@ -14,6 +14,7 @@ import io.micrometer.core.instrument.Timer;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.EnumMap;
 import java.util.HashMap;
@@ -130,9 +131,9 @@ public class LocationService {
         int supersededCount = pings.size() - old - newest.size();
         Map<UUID, String> shiftCities = newest.isEmpty() ? Map.of() : store.shiftCities(newest.keySet());
 
-        int appliedCount = 0;
         int notOnlineCount = 0;
-        int outOfOrderCount = 0;
+        List<DriverLocationPing> toApply = new ArrayList<>(newest.size());
+        List<DriverStateRedis.LocationCommand> commands = new ArrayList<>(newest.size());
         for (DriverLocationPing ping : newest.values()) {
             String cityId = shiftCities.get(ping.driverId());
             if (cityId == null) {
@@ -141,14 +142,24 @@ public class LocationService {
             }
             GeoPoint position = GeoPoint.of(ping.lat(), ping.lng());
             boolean inArea = city(cityId).map(c -> c.contains(position)).orElse(false);
-            DriverStateStore.LocationUpdate update = store.updateLocation(cityId, ping.driverId(), position, ping.receivedAt(), inArea);
+            toApply.add(ping);
+            commands.add(new DriverStateRedis.LocationCommand(cityId, ping.driverId(), position, ping.receivedAt(), inArea));
+        }
+        // One shared round trip for the whole batch (newest is one ping per driver, as updateLocations requires).
+        List<DriverStateStore.LocationUpdate> updates = store.updateLocations(commands);
+        Instant appliedAt = clock.instant();
+        int appliedCount = 0;
+        int outOfOrderCount = 0;
+        for (int i = 0; i < updates.size(); i++) {
+            DriverLocationPing ping = toApply.get(i);
+            DriverStateStore.LocationUpdate update = updates.get(i);
             switch (update.result()) {
                 case APPLIED -> {
                     appliedCount++;
-                    ingestLag.record(Duration.between(ping.receivedAt(), clock.instant()).abs());
+                    ingestLag.record(Duration.between(ping.receivedAt(), appliedAt).abs());
                     if (update.riderId() != null && update.tripId() != null) {
-                        riders.driverLocation(update.riderId(), update.tripId(), ping.driverId(), position, ping.heading(),
-                                ping.receivedAt());
+                        riders.driverLocation(update.riderId(), update.tripId(), ping.driverId(),
+                                commands.get(i).position(), ping.heading(), ping.receivedAt());
                         forwarded.increment();
                     }
                 }

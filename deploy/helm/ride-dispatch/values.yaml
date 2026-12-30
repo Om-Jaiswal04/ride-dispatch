@@ -1,0 +1,94 @@
+# Images are built locally (scripts/k8s-up.sh) and imported into the cluster, hence "Never" pull.
+image:
+  registry: ride-dispatch
+  tag: dev
+  pullPolicy: Never
+
+# Added to every pod; scripts/k8s-up.sh stamps a build id here so re-imported "dev" images roll out.
+podAnnotations: {}
+
+# Secret with the platform's credentials, created by scripts/k8s-up.sh (never committed, never templated):
+#   signing-key.pem         RS256 private key (PKCS#8) for user-service's access tokens
+#   quote-key               base64 HMAC key (>= 32 bytes) for signed fare quotes (pricing signs, trip verifies)
+#   dispatch-client-secret  dispatch-service's OAuth2 client-credentials secret
+#   psp-api-key             the mock provider's API key
+#   operator-password       the bootstrap operator account's password
+existingSecret: rd-secrets
+
+# Development-grade infrastructure inside the cluster (one replica each, no persistence guarantees). For anything
+# real, point the services at managed PostgreSQL / Redis / Kafka and set infra.enabled=false.
+infra:
+  enabled: true
+  postgres:
+    image: postgres:17.12-alpine
+    adminPassword: rd_admin   # dev only; service roles/passwords come from files/01-databases.sql
+  redis:
+    image: redis:8.4.10-alpine
+  kafka:
+    image: apache/kafka:4.4.0
+    clusterId: sqYBNLgNSMq6lAkVerOPbA
+
+ingress:
+  enabled: true
+  className: traefik   # k3s/k3d default
+
+# KEDA must be installed in the cluster (scripts/k8s-up.sh installs it) for autoscaling.enabled services.
+keda:
+  enabled: true
+
+bootstrapOperator:
+  name: Ops
+  email: ops@ride-dispatch.local
+  phone: "+919000000001"
+
+defaults:
+  resources:
+    requests: { cpu: 100m, memory: 512Mi }
+    limits: { memory: 640Mi }
+
+services:
+  user-service:
+    port: 8081
+    replicas: 2
+  trip-service:
+    port: 8082
+    replicas: 2
+  pricing-service:
+    port: 8087
+    replicas: 1   # Kafka Streams surge topology: state per instance; scale with partitions if needed
+  payment-service:
+    port: 8089
+    replicas: 2
+  api-gateway:
+    port: 8080
+    replicas: 2
+  realtime-gateway:
+    port: 8083
+    replicas: 2
+  location-service:
+    port: 8084
+    replicas: 1
+    autoscaling:
+      enabled: true
+      minReplicas: 1
+      maxReplicas: 8            # 24 partitions / 3 consumer threads per pod
+      topic: driver.location.v1
+      consumerGroup: location-service
+      lagThreshold: "500"       # per partition
+  dispatch-service:
+    port: 8086
+    replicas: 1
+    resources:
+      requests: { cpu: 200m, memory: 512Mi }
+      limits: { cpu: 500m, memory: 640Mi }
+    autoscaling:
+      enabled: true
+      minReplicas: 1
+      maxReplicas: 4            # 12 partitions / 3 consumer threads per pod
+      topic: trip.events.v1
+      consumerGroup: dispatch-service
+      lagThreshold: "20"
+
+mockPsp:
+  enabled: true
+  port: 8088

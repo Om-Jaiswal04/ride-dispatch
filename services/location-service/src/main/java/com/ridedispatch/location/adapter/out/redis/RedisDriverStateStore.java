@@ -56,8 +56,11 @@ class RedisDriverStateStore implements DriverStateStore {
     }
 
     @Override
-    public LocationUpdate updateLocation(String cityId, UUID driverId, GeoPoint position, Instant receivedAt, boolean inServiceArea) {
-        DriverStateRedis.LocationUpdate update = driverState.updateLocation(cityId, driverId, position, receivedAt, inServiceArea);
+    public List<LocationUpdate> updateLocations(List<DriverStateRedis.LocationCommand> pings) {
+        return driverState.updateLocations(pings).stream().map(RedisDriverStateStore::toUpdate).toList();
+    }
+
+    private static LocationUpdate toUpdate(DriverStateRedis.LocationUpdate update) {
         UpdateResult result = switch (update.result()) {
             case APPLIED -> UpdateResult.APPLIED;
             case NOT_ONLINE -> UpdateResult.NOT_ONLINE;

@@ -2,6 +2,13 @@ package com.ridedispatch.driverstate;
 
 import com.ridedispatch.common.domain.GeoPoint;
 import com.ridedispatch.common.domain.VehicleType;
+import io.lettuce.core.RedisFuture;
+import io.lettuce.core.RedisNoScriptException;
+import io.lettuce.core.ScriptOutputType;
+import io.lettuce.core.cluster.api.async.RedisClusterAsyncCommands;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.UncheckedIOException;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -15,11 +22,17 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import org.jspecify.annotations.Nullable;
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.dao.QueryTimeoutException;
 import org.springframework.data.geo.Distance;
 import org.springframework.data.geo.GeoResults;
 import org.springframework.data.geo.Point;
+import org.springframework.data.redis.RedisSystemException;
+import org.springframework.data.redis.connection.RedisClusterConnection;
 import org.springframework.data.redis.connection.RedisGeoCommands;
 import org.springframework.data.redis.core.Cursor;
 import org.springframework.data.redis.core.RedisCallback;
@@ -92,11 +105,24 @@ public class DriverStateRedis {
     }
 
     private static RedisScript<Long> longScript(String name) {
-        return RedisScript.of(new ClassPathResource("driverstate/" + name + ".lua"), Long.class);
+        return RedisScript.of(source("driverstate/" + name + ".lua"), Long.class);
     }
 
     private static RedisScript<String> stringScript(String name) {
-        return RedisScript.of(new ClassPathResource("driverstate/" + name + ".lua"), String.class);
+        return RedisScript.of(source("driverstate/" + name + ".lua"), String.class);
+    }
+
+    /**
+     * Reads a script once. A script built from a {@code Resource} re-checks the resource's last-modified time on every
+     * execution (Spring's {@code ResourceScriptSource}, meant for editing scripts at runtime); for a resource inside a
+     * boot jar that means building and parsing jar URLs per call — about 5% of location-service's CPU under load.
+     */
+    public static String source(String classpathLocation) {
+        try (InputStream in = new ClassPathResource(classpathLocation).getInputStream()) {
+            return new String(in.readAllBytes(), StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            throw new UncheckedIOException("Cannot read script " + classpathLocation, e);
+        }
     }
 
     // ------------------------------------------------------------------ shifts (location-service)
@@ -144,33 +170,39 @@ public class DriverStateRedis {
 
     /**
      * Every on-shift driver of a city (any status), up to {@code limit}: one SCAN over the city's driver keys, then
-     * HGETALL pipelined in batches. For operations views, not for the dispatch hot path. A key that disappears
-     * between the SCAN and the read (driver went offline) is skipped.
+     * every HGETALL sent asynchronously and awaited together. For operations views, not for the dispatch hot path. A
+     * key that disappears between the SCAN and the read (driver went offline) is skipped.
+     *
+     * <p>Cluster-safe: every key of a city shares its hash tag, so on Redis Cluster the SCAN runs on the one node that
+     * owns the city's slot (Spring refuses a plain SCAN on a cluster, and does not pipeline there).
      */
     public List<DriverState> cityDrivers(String city, int limit) {
-        List<String> keys = new ArrayList<>();
-        try (Cursor<String> cursor = redis.scan(ScanOptions.scanOptions().match(DriverKeys.driverPattern(city)).count(1_000).build())) {
-            while (cursor.hasNext() && keys.size() < limit) {
-                keys.add(cursor.next());
-            }
-        }
-        List<DriverState> drivers = new ArrayList<>(keys.size());
-        for (int from = 0; from < keys.size(); from += 500) {
-            List<String> batch = keys.subList(from, Math.min(from + 500, keys.size()));
-            List<Object> hashes = redis.executePipelined((RedisCallback<Object>) connection -> {
-                for (String key : batch) {
-                    connection.hashCommands().hGetAll(key.getBytes(StandardCharsets.UTF_8));
+        return Objects.requireNonNull(redis.execute((RedisCallback<List<DriverState>>) connection -> {
+            ScanOptions options = ScanOptions.scanOptions().match(DriverKeys.driverPattern(city)).count(1_000).build();
+            List<byte[]> keys = new ArrayList<>();
+            try (Cursor<byte[]> cursor = connection instanceof RedisClusterConnection cluster
+                    ? cluster.scan(Objects.requireNonNull(cluster.clusterGetNodeForKey(bytes(DriverKeys.seen(city))),
+                            "no cluster node owns the slot of city " + city), options)
+                    : connection.keyCommands().scan(options)) {
+                while (cursor.hasNext() && keys.size() < limit) {
+                    keys.add(cursor.next());
                 }
-                return null;
-            });
-            for (int i = 0; i < batch.size(); i++) {
-                if (hashes.get(i) instanceof Map<?, ?> h && !h.isEmpty()) {
-                    String key = batch.get(i);
+            }
+            @SuppressWarnings("unchecked")
+            RedisClusterAsyncCommands<byte[], byte[]> async = (RedisClusterAsyncCommands<byte[], byte[]>) connection.getNativeConnection();
+            List<Object> hashes = awaitEach(keys.stream().map(async::hgetall).toList());
+            List<DriverState> drivers = new ArrayList<>(keys.size());
+            for (int i = 0; i < keys.size(); i++) {
+                Map<?, ?> raw = (Map<?, ?>) success(hashes.get(i));
+                if (!raw.isEmpty()) {
+                    Map<String, String> h = new HashMap<>();
+                    raw.forEach((k, v) -> h.put(new String((byte[]) k, StandardCharsets.UTF_8), new String((byte[]) v, StandardCharsets.UTF_8)));
+                    String key = new String(keys.get(i), StandardCharsets.UTF_8);
                     drivers.add(toState(city, UUID.fromString(key.substring(key.lastIndexOf(':') + 1)), h));
                 }
             }
-        }
-        return drivers;
+            return drivers;
+        }));
     }
 
     private static DriverState toState(String city, UUID driverId, Map<?, ?> h) {
@@ -191,6 +223,102 @@ public class DriverStateRedis {
         return LocationUpdate.parse(Objects.requireNonNull(redis.execute(UPDATE_LOCATION, DriverKeys.driverScriptKeys(city, driverId),
                 driverId.toString(), coordinate(position.lat()), coordinate(position.lng()), millis(receivedAt),
                 inServiceArea ? "1" : "0")));
+    }
+
+    /** One ping for {@link #updateLocations}. */
+    public record LocationCommand(String city, UUID driverId, GeoPoint position, Instant receivedAt, boolean inServiceArea) {
+    }
+
+    /**
+     * Applies many pings with one network wait instead of one per ping. Each ping is still its own atomic script
+     * (same semantics as {@link #updateLocation}); only the round trips are shared. Results are in input order.
+     *
+     * <p>The scripts are sent as asynchronous commands on Lettuce's shared, multiplexed connection, and awaited
+     * together. Spring's {@code executePipelined} would instead take a dedicated connection — without a pool, a new
+     * TCP connection per batch — and does not work on Redis Cluster at all; this does (every key of one ping shares
+     * the city hash tag, so Lettuce routes each script to one node).
+     *
+     * <p>A NOSCRIPT reply (Redis lost its script cache) means that script did not run: just those pings are sent
+     * again with the script body. Any other failure throws, and nothing in Redis is worse than a partial batch
+     * of independent, idempotent per-driver updates (a redelivered ping is OUT_OF_ORDER).
+     *
+     * <p>Callers must not put two pings of one driver in a batch: their relative order would not be defined.
+     */
+    public List<LocationUpdate> updateLocations(List<LocationCommand> commands) {
+        if (commands.isEmpty()) {
+            return List.of();
+        }
+        return Objects.requireNonNull(redis.execute((RedisCallback<List<LocationUpdate>>) connection -> {
+            @SuppressWarnings("unchecked")
+            RedisClusterAsyncCommands<byte[], byte[]> async = (RedisClusterAsyncCommands<byte[], byte[]>) connection.getNativeConnection();
+            List<Object> replies = awaitEach(commands.stream().map(c -> evalUpdateLocation(async, c, true)).toList());
+            List<Integer> noScript = new ArrayList<>();
+            for (int i = 0; i < replies.size(); i++) {
+                if (replies.get(i) instanceof RedisNoScriptException) {
+                    noScript.add(i);
+                }
+            }
+            if (!noScript.isEmpty()) {
+                // EVAL (script body) runs on whichever node owns the keys and caches the script there. A single
+                // SCRIPT LOAD would not do: on Redis Cluster every node has its own script cache.
+                List<Object> retried = awaitEach(noScript.stream().map(i -> evalUpdateLocation(async, commands.get(i), false)).toList());
+                for (int r = 0; r < noScript.size(); r++) {
+                    replies.set(noScript.get(r), retried.get(r));
+                }
+            }
+            List<LocationUpdate> results = new ArrayList<>(replies.size());
+            for (Object reply : replies) {
+                results.add(LocationUpdate.parse(new String((byte[]) success(reply), StandardCharsets.UTF_8)));
+            }
+            return results;
+        }));
+    }
+
+    /** Upper bound for one batch; a slower Redis fails the batch (the caller retries it) instead of hanging. */
+    private static final Duration BATCH_TIMEOUT = Duration.ofSeconds(10);
+
+    /** @param bySha EVALSHA (normal case) or EVAL with the script body (after NOSCRIPT) */
+    private static RedisFuture<byte[]> evalUpdateLocation(RedisClusterAsyncCommands<byte[], byte[]> async, LocationCommand c,
+                                                          boolean bySha) {
+        byte[][] keys = DriverKeys.driverScriptKeys(c.city(), c.driverId()).stream().map(DriverStateRedis::bytes).toArray(byte[][]::new);
+        byte[][] args = {bytes(c.driverId().toString()), bytes(coordinate(c.position().lat())),
+                bytes(coordinate(c.position().lng())), bytes(millis(c.receivedAt())), bytes(c.inServiceArea() ? "1" : "0")};
+        return bySha
+                ? async.evalsha(UPDATE_LOCATION.getSha1(), ScriptOutputType.VALUE, keys, args)
+                : async.eval(UPDATE_LOCATION.getScriptAsString(), ScriptOutputType.VALUE, keys, args);
+    }
+
+    private static byte[] bytes(String value) {
+        return value.getBytes(StandardCharsets.UTF_8);
+    }
+
+    /**
+     * Waits for every future (one shared deadline) and returns, per future, its reply or the error it failed with.
+     * Lettuce's own {@code LettuceFutures.awaitAll} throws on the first failed future, which would hide the others.
+     */
+    private static List<Object> awaitEach(List<? extends RedisFuture<?>> futures) {
+        long deadline = System.nanoTime() + BATCH_TIMEOUT.toNanos();
+        List<Object> outcomes = new ArrayList<>(futures.size());
+        for (RedisFuture<?> future : futures) {
+            try {
+                outcomes.add(Objects.requireNonNull(future.get(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS)));
+            } catch (ExecutionException e) {
+                outcomes.add(e.getCause());
+            } catch (TimeoutException e) {
+                throw new QueryTimeoutException("Redis did not answer " + futures.size() + " commands within " + BATCH_TIMEOUT);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new RedisSystemException("Interrupted while waiting for Redis", e);
+            }
+        }
+        return outcomes;
+    }
+
+    private static Object success(Object outcome) {
+        if (outcome instanceof Throwable error) {
+            throw new RedisSystemException("Redis command failed: " + error.getMessage(), error);
+        }
+        return outcome;
     }
 
     public List<UUID> staleCandidates(String city, Instant cutoff, int limit) {

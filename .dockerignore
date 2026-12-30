@@ -1,0 +1,4 @@
+# Images are built from jars Gradle already produced; keep the build context small and free of local state.
+**
+!services/*/build/libs/*.jar
+!services/mock-psp/build/install/**

@@ -88,7 +88,8 @@ abstract class AbstractTripServiceIntegrationTest {
         return new FareCard(Money.of(base, "INR"), Money.of(perKm, "INR"), Money.of(minimum, "INR"), new BigDecimal("1.35"));
     }
 
-    // Bengaluru: MG Road -> Koramangala (~4.9 km straight line); Mumbai is outside the service area.
+    // Bengaluru: MG Road -> Koramangala (~4.9 km straight line). Mumbai is another city: a Bengaluru -> Mumbai trip
+    // is outside any single service area.
     static final Map<String, Object> MG_ROAD = Map.of("lat", 12.9756, "lng", 77.6066);
     static final Map<String, Object> KORAMANGALA = Map.of("lat", 12.9352, "lng", 77.6245);
     static final Map<String, Object> INDIRANAGAR = Map.of("lat", 12.9784, "lng", 77.6408);

@@ -1,0 +1,10 @@
+# The mock payment provider (plain Java, no Spring): ./gradlew :services:mock-psp:installDist first.
+#
+#   docker build -f infra/docker/Dockerfile.mock-psp -t ride-dispatch/mock-psp:dev .
+FROM eclipse-temurin:25-jre
+RUN groupadd --system --gid 10001 app && useradd --system --uid 10001 --gid app --no-create-home --shell /usr/sbin/nologin app
+WORKDIR /app
+COPY services/mock-psp/build/install/mock-psp/ ./
+USER 10001
+ENV MOCK_PSP_BIND=0.0.0.0 JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=70 -XX:+ExitOnOutOfMemoryError"
+ENTRYPOINT ["/app/bin/mock-psp"]

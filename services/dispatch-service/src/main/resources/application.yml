@@ -64,7 +64,7 @@ rd:
     driver-freshness: 20s
     claim-lease: 30s
     confirm-retry: 2s
-    cities: [blr]
+    cities: [blr, bom]
   downstream:
     trip-service-url: ${TRIP_SERVICE_URL:http://localhost:8082}
     token-url: ${TOKEN_URL:http://localhost:8081/api/v1/auth/token}

@@ -154,7 +154,7 @@ class PricingServiceIntegrationTest {
 
     @Test
     void invalidTripsAndCallersAreRefused() {
-        Map<String, Object> mumbai = Map.of("lat", 19.0760, "lng", 72.8777);
+        Map<String, Object> mumbai = Map.of("lat", 19.0760, "lng", 72.8777);   // a served city, but not the pickup's
         assertThat(quote(MG_ROAD, mumbai, "ECONOMY", riderToken).text("code")).isEqualTo("OUTSIDE_SERVICE_AREA");
         assertThat(quote(MG_ROAD, Map.of("lat", 12.9757, "lng", 77.6067), "ECONOMY", riderToken).text("code")).isEqualTo("TRIP_TOO_SHORT");
         assertThat(quote(MG_ROAD, KORAMANGALA, "BICYCLE", riderToken).status()).isEqualTo(400);

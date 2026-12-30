@@ -300,3 +300,77 @@ Afterwards it runs both consistency checkers.
 runs one Lua call per driver in the batch, one after another, on 3 consumer threads. At ~150 ms per call that is about
 3 / 0.15 ≈ 20 updates/s, against the 75 pings/s that 300 drivers send, so a backlog builds. Pipelining the batch is
 on Phase 8's tuning list; this run is its "before".
+
+## Phase 8 — scale: 12,500 pings/s, profiling, tuning (2026-12-30)
+
+**Setup.** Everything on the one host described above: 16 vCPUs, 15 GB, WSL2, plus Gatling 3.17 (`load-tests`,
+plain library, no Gradle plugin) on the same machine. The driver used is `scripts/perf_run.py`:
+- it starts the system from boot jars and drives one Gatling scenario;
+- it reports only a **270-second steady window**, once every virtual user is active, from Prometheus (rates,
+  histogram quantiles, process CPU), Redis `INFO commandstats` and Gatling's statistics;
+- `--jfr` takes a 60-second JFR profile mid-window;
+- `--redis-latency-ms` routes Redis through Toxiproxy.
+
+**Load.** `DriverPingSimulation`: 13,125 drivers (accounts made once by `AccountsSimulation`) log in over 4 minutes,
+go online and stream a ping every 1.05 s over the driver WebSocket. That is **12,500 pings/s**, the plan's target.
+It puts the same Kafka and Redis load on the system as 50,000 drivers pinging every 4 s, with a quarter of the
+sockets: the gateway drops pings closer than 1 s on one connection.
+
+### Location ingest, before and after each change
+
+| Run | Redis | Offered → applied pings/s | Dropped (too old) | Ingest lag p50 / p95 / p99 | Max consumer lag | CPU location / realtime | Redis CPU |
+|---|---|---|---|---|---|---|---|
+| Before (one Lua call per ping) | local | 12,401 → 4,102 | 8,198/s | 16.7 s / 22.2 s / 22.8 s | 21,288 | 1.14 / 2.92 | 0.32 |
+| Before | +1 ms | 12,498 → 1,362 | 10,882/s | 20.0 s / 22.6 s / 22.8 s | 28,498 | 0.47 / 2.63 | 0.11 |
+| Batched round trips | local | 12,495 → 12,495 | 0/s | 11 ms / 28 ms / 49 ms | 125 | 1.49 / 3.11 | 0.47 |
+| Batched round trips | +1 ms | 12,498 → 12,496 | 0/s | 26 ms / 48 ms / 73 ms | 145 | 1.20 / 2.95 | 0.44 |
+| + scripts read once, pings untraced | local | 12,497 → 12,497 | 0/s | 9 ms / 24 ms / 38 ms | 136 | 1.05 / 2.79 | 0.42 |
+| + Redis spans off in ingest, linger 25 ms | local | 12,498 → 12,498 | 0/s | 23 ms / 37 ms / 43 ms | 0 | 0.42 / 1.51 | 0.27 |
+
+"Dropped (too old)" means pings that waited in Kafka longer than `max-ping-age` (20 s) and were discarded. A
+driver's position on the dispatch map was then 20 s stale.
+
+**1. Batched Redis round trips: 3× the throughput, and latency stops mattering.** The profile of the "before" run is
+flat: location-service used only 1.1 cores while falling behind, because it was **waiting**.
+- `applyPings` sent one Lua call per driver, sequentially, on 3 consumer threads. Each thread was bounded by
+  round-trip time, not CPU.
+- With 1 ms of network latency (a cross-zone managed Redis), throughput fell to 1,362 pings/s.
+
+`DriverStateRedis.updateLocations` now sends the whole batch's scripts as asynchronous commands on Lettuce's shared,
+multiplexed connection and waits once:
+- each ping is still its own atomic script;
+- a NOSCRIPT reply (Redis lost its script cache) re-sends just those pings with the script body;
+- it is cluster-safe (see the city sharding section below).
+
+Spring's `executePipelined` was rejected for two reasons: it takes a dedicated connection (a new TCP connection per
+batch, without a pool), and it does not work on Redis Cluster. Tests replay randomized batches covering every script
+path, both one by one and batched, and require identical replies **and** identical Redis state. They are
+mutation-checked: without the NOSCRIPT path, the single-node and cluster tests fail.
+
+**2. JFR found per-call overhead nobody had looked for.**
+- **10–16% of location-service's CPU:** Spring's `RedisScript.of(Resource)` re-checks the script file's
+  last-modified time on every execution. For a resource inside a boot jar, that means building and parsing jar URLs
+  per Redis call. Scripts are now read once into strings (driver-state and dispatch's session store).
+- **23% of realtime-gateway's CPU:** tracing, with a span per telemetry ping (12.5k/s) from the Kafka template
+  observation. Those spans were orphans: location-service consumes in batches, which start no per-record spans.
+  Pings now go through an untraced template on the same producer. Notifications, and every other message, are still
+  traced.
+
+**3. Configuration that the profile justified.**
+- **`linger.ms` 5 → 25 ms in realtime-gateway.** Producer metrics showed 380-byte batches (2–3 pings) and LZ4 saving
+  only 30%: pings are keyed over 24 partitions. At 25 ms, batches grew to 1,272 bytes and LZ4 saved 66%. Produce
+  requests fell from 176/s to 39/s and the gateway's CPU from 2.79 to 1.51 cores. The cost is +14 ms of ingest p50.
+- **Lettuce observations off in location-service** (`management.observations.enable.lettuce: false`). Every ingest
+  Redis command was a parentless one-span trace.
+
+These two changes ran together. Their profiles separate them: location-service's tracing share fell from 17% to 4%,
+and the larger fetches cut its Kafka-client work. Together they took location-service from 1.05 to 0.42 cores.
+
+**Net:** the same 12,500 pings/s went from **33% applied with 17 s lag** to **100% applied at 43 ms p99**. The two
+ingest services now use **1.9 cores instead of 4.6** (counting from the first batched run). Run-to-run noise in
+process CPU is about ±0.3 cores; JFR sample counts agree in direction:
+- location-service: 2,843 → 2,028 → 769 samples;
+- realtime-gateway: 4,349 → 2,787 → 1,269 samples.
+
+A side effect: the freed CPU made driver logins faster during the ramp, with p95 going from 4.9 s to 0.5 s. bcrypt is
+deliberately the expensive part of a login.

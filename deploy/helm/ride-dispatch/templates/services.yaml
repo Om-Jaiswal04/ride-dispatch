@@ -1,0 +1,128 @@
+{{- range $name, $svc := .Values.services }}
+{{- $resources := $svc.resources | default $.Values.defaults.resources }}
+{{- $autoscaled := and $.Values.keda.enabled $svc.autoscaling $svc.autoscaling.enabled }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels: {{- include "rd.labels" $ | nindent 4 }}
+    app.kubernetes.io/name: {{ $name }}
+spec:
+  selector: { app.kubernetes.io/name: {{ $name }} }
+  ports: [{ name: http, port: {{ $svc.port }}, targetPort: http }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels: {{- include "rd.labels" $ | nindent 4 }}
+    app.kubernetes.io/name: {{ $name }}
+spec:
+  {{- if not $autoscaled }}
+  replicas: {{ $svc.replicas }}
+  {{- end }}   {{- /* autoscaled: KEDA's HPA owns the replica count, an upgrade must not reset it */}}
+  revisionHistoryLimit: 3
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: { maxSurge: 1, maxUnavailable: 0 }   # a new pod must be ready before an old one goes
+  selector:
+    matchLabels: { app.kubernetes.io/name: {{ $name }} }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: {{ $name }}, app.kubernetes.io/part-of: ride-dispatch }
+      {{- with $.Values.podAnnotations }}
+      annotations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      # preStop (10 s, endpoints stop routing here) + Spring's graceful shutdown (up to 30 s of in-flight work).
+      terminationGracePeriodSeconds: 45
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: {{ $name }}
+          image: {{ include "rd.image" (dict "root" $ "name" $name) }}
+          imagePullPolicy: {{ $.Values.image.pullPolicy }}
+          ports: [{ name: http, containerPort: {{ $svc.port }} }]
+          env:
+            {{- include "rd.env" (dict "root" $ "name" $name) | nindent 12 }}
+          resources: {{- toYaml $resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          startupProbe:   # JVM start under a CPU limit: allow up to 3 minutes before liveness applies
+            httpGet: { path: /actuator/health/liveness, port: http }
+            periodSeconds: 5
+            failureThreshold: 36
+          livenessProbe:
+            httpGet: { path: /actuator/health/liveness, port: http }
+            periodSeconds: 10
+            failureThreshold: 3
+          readinessProbe:
+            httpGet: { path: /actuator/health/readiness, port: http }
+            periodSeconds: 5
+            failureThreshold: 3
+          lifecycle:
+            preStop:
+              sleep: { seconds: 10 }
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+            {{- if eq $name "user-service" }}
+            - { name: signing-key, mountPath: /var/run/secrets/rd, readOnly: true }
+            {{- end }}
+      volumes:
+        - name: tmp
+          emptyDir: { sizeLimit: 256Mi }
+        {{- if eq $name "user-service" }}
+        - name: signing-key
+          secret:
+            secretName: {{ $.Values.existingSecret }}
+            items: [{ key: signing-key.pem, path: signing-key.pem }]
+        {{- end }}
+{{- if or $autoscaled (gt (int $svc.replicas) 1) }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $name }}
+  labels: {{- include "rd.labels" $ | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: {{ $name }} }
+{{- end }}
+{{- if $autoscaled }}
+---
+# Scales on the consumer group's lag (KEDA's Kafka scaler reads it from the broker): lag per partition above the
+# threshold adds pods, up to one per {{ "3" }} partitions (each pod runs 3 consumer threads).
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: {{ $name }}
+  labels: {{- include "rd.labels" $ | nindent 4 }}
+spec:
+  scaleTargetRef: { name: {{ $name }} }
+  minReplicaCount: {{ $svc.autoscaling.minReplicas }}
+  maxReplicaCount: {{ $svc.autoscaling.maxReplicas }}
+  pollingInterval: 5
+  cooldownPeriod: 120
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleDown:
+          stabilizationWindowSeconds: 120   # no flapping when a burst ends
+          policies: [{ type: Pods, value: 1, periodSeconds: 30 }]
+  triggers:
+    - type: kafka
+      metadata:
+        bootstrapServers: {{ include "rd.kafka" $ | quote }}
+        consumerGroup: {{ $svc.autoscaling.consumerGroup }}
+        topic: {{ $svc.autoscaling.topic }}
+        lagThreshold: {{ $svc.autoscaling.lagThreshold | quote }}
+        offsetResetPolicy: latest
+{{- end }}
+{{- end }}

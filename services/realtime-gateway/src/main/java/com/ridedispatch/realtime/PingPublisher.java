@@ -7,7 +7,9 @@ import java.nio.charset.StandardCharsets;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.kafka.core.ProducerFactory;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
@@ -28,10 +30,28 @@ class PingPublisher {
     private final JsonMapper jsonMapper;
     private final RealtimeMetrics metrics;
 
+    @Autowired
+    PingPublisher(ProducerFactory<String, String> producers, JsonMapper jsonMapper, RealtimeMetrics metrics) {
+        this(untraced(producers), jsonMapper, metrics);
+    }
+
     PingPublisher(KafkaTemplate<String, String> kafka, JsonMapper jsonMapper, RealtimeMetrics metrics) {
         this.kafka = kafka;
         this.jsonMapper = jsonMapper;
         this.metrics = metrics;
+    }
+
+    /**
+     * Telemetry is not traced. A span per ping (12k/s at load) cost a quarter of the gateway's CPU and produced
+     * orphan spans: location-service consumes pings in batches, which start no per-record spans. Notifications and
+     * every other message keep tracing. Same producer (Boot's factory shares one) and settings; no per-failure
+     * ERROR log either: failures are counted as dropped pings, and an outage must not log 12k lines a second.
+     */
+    static KafkaTemplate<String, String> untraced(ProducerFactory<String, String> producers) {
+        KafkaTemplate<String, String> template = new KafkaTemplate<>(producers);
+        template.setObservationEnabled(false);
+        template.setProducerListener(null);
+        return template;
     }
 
     /**

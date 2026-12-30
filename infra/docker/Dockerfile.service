@@ -1,0 +1,24 @@
+# One image per Spring Boot service, from its boot jar (built by Gradle on the host: ./gradlew bootJar).
+#
+#   docker build -f infra/docker/Dockerfile.service --build-arg JAR=services/trip-service/build/libs/trip-service-0.1.0-SNAPSHOT.jar \
+#     -t ride-dispatch/trip-service:dev .
+#
+# The jar is split into Spring Boot's layers (dependencies change rarely, the application often), so a rebuild after
+# a code change ships one small layer.
+FROM eclipse-temurin:25-jre AS extract
+WORKDIR /build
+ARG JAR
+COPY ${JAR} app.jar
+RUN java -Djarmode=tools -jar app.jar extract --layers --launcher --destination extracted
+
+FROM eclipse-temurin:25-jre
+RUN groupadd --system --gid 10001 app && useradd --system --uid 10001 --gid app --no-create-home --shell /usr/sbin/nologin app
+WORKDIR /app
+COPY --from=extract /build/extracted/dependencies/ ./
+COPY --from=extract /build/extracted/spring-boot-loader/ ./
+COPY --from=extract /build/extracted/snapshot-dependencies/ ./
+COPY --from=extract /build/extracted/application/ ./
+USER 10001
+# Heap from the container's memory limit; die (and get restarted) on OOM rather than limp on.
+ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=70 -XX:+ExitOnOutOfMemoryError"
+ENTRYPOINT ["java", "org.springframework.boot.loader.launch.JarLauncher"]

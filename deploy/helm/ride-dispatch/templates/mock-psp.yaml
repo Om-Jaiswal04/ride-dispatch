@@ -1,0 +1,67 @@
+{{- if .Values.mockPsp.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: mock-psp
+  labels: {{- include "rd.labels" . | nindent 4 }}
+spec:
+  selector: { app.kubernetes.io/name: mock-psp }
+  ports: [{ name: http, port: {{ .Values.mockPsp.port }}, targetPort: http }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mock-psp
+  labels: {{- include "rd.labels" . | nindent 4 }}
+spec:
+  replicas: 1   # the ledger is in memory: one instance is the provider
+  selector:
+    matchLabels: { app.kubernetes.io/name: mock-psp }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: mock-psp, app.kubernetes.io/part-of: ride-dispatch }
+      {{- with .Values.podAnnotations }}
+      annotations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: mock-psp
+          image: {{ include "rd.image" (dict "root" . "name" "mock-psp") }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports: [{ name: http, containerPort: {{ .Values.mockPsp.port }} }]
+          env:
+            - { name: PORT, value: {{ .Values.mockPsp.port | quote }} }
+            - name: MOCK_PSP_API_KEY
+              valueFrom:
+                secretKeyRef: { name: {{ .Values.existingSecret }}, key: psp-api-key }
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { memory: 256Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          readinessProbe:
+            tcpSocket: { port: http }
+            periodSeconds: 5
+---
+# Only payment-service may reach the provider (its admin endpoints change faults and read the ledger).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: mock-psp
+  labels: {{- include "rd.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: mock-psp }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: { app.kubernetes.io/name: payment-service }
+      ports: [{ port: {{ .Values.mockPsp.port }} }]
+{{- end }}

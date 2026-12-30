@@ -1,0 +1,8 @@
+apiVersion: v2
+name: ride-dispatch
+description: >-
+  Ride Dispatch platform: eight Spring Boot services, a mock payment provider and (for development clusters)
+  PostgreSQL, Redis and Kafka. Dispatch and location ingest autoscale on Kafka consumer lag with KEDA.
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

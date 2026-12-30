@@ -4,6 +4,7 @@ import com.ridedispatch.common.domain.GeoPoint;
 import com.ridedispatch.common.domain.VehicleType;
 import com.ridedispatch.dispatch.application.DispatchSession;
 import com.ridedispatch.dispatch.application.SessionStore;
+import com.ridedispatch.driverstate.DriverStateRedis;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.HashMap;
@@ -15,7 +16,6 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Supplier;
 import org.jspecify.annotations.Nullable;
-import org.springframework.core.io.ClassPathResource;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.stereotype.Repository;
@@ -31,10 +31,11 @@ class RedisSessionStore implements SessionStore {
     private static final Duration LOCK_TTL = Duration.ofSeconds(15);
     private static final Duration LOCK_WAIT = Duration.ofSeconds(5);
 
+    // Read once (DriverStateRedis.source): a Resource-backed script re-checks the file on every call.
     @SuppressWarnings({"unchecked", "rawtypes"})
     private static final RedisScript<List<String>> CLAIM_DUE = (RedisScript) RedisScript.of(
-            new ClassPathResource("dispatch/claim-due.lua"), List.class);
-    private static final RedisScript<Long> UNLOCK = RedisScript.of(new ClassPathResource("dispatch/unlock.lua"), Long.class);
+            DriverStateRedis.source("dispatch/claim-due.lua"), List.class);
+    private static final RedisScript<Long> UNLOCK = RedisScript.of(DriverStateRedis.source("dispatch/unlock.lua"), Long.class);
 
     private final StringRedisTemplate redis;
 

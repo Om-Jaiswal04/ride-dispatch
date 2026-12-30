@@ -115,14 +115,14 @@ class LocationServiceTest {
                 .extracting(e -> ((ApiException) e).errorCode()).isEqualTo(LocationErrorCode.VEHICLE_NOT_REGISTERED);
         assertThatThrownBy(() -> service.goOnline(driver, VehicleType.ECONOMY, null))
                 .extracting(e -> ((ApiException) e).errorCode()).isEqualTo(LocationErrorCode.LOCATION_REQUIRED);
-        assertThatThrownBy(() -> service.goOnline(driver, VehicleType.ECONOMY, GeoPoint.of(19.07, 72.87)))
+        assertThatThrownBy(() -> service.goOnline(driver, VehicleType.ECONOMY, GeoPoint.of(28.61, 77.21)))
                 .extracting(e -> ((ApiException) e).errorCode()).isEqualTo(LocationErrorCode.OUTSIDE_SERVICE_AREA);
         assertThat(store.shifts).isEmpty();
     }
 
     @Test
     void nearbyOutsideAnyServiceAreaIsEmpty() {
-        assertThat(service.nearby(GeoPoint.of(19.07, 72.87), VehicleType.ECONOMY, 2000, 20).cityId()).isNull();
+        assertThat(service.nearby(GeoPoint.of(28.61, 77.21), VehicleType.ECONOMY, 2000, 20).cityId()).isNull();
     }
 
     @Test
@@ -165,10 +165,14 @@ class LocationServiceTest {
             cityScans++;
             return cityDrivers.stream().limit(limit).toList();
         }
-        @Override public LocationUpdate updateLocation(String c, UUID d, GeoPoint p, Instant at, boolean inArea) {
-            updates.put(d, new Update(p, inArea));
-            UUID[] trip = riders.get(d);
-            return trip == null ? LocationUpdate.APPLIED : new LocationUpdate(UpdateResult.APPLIED, trip[0], trip[1]);
+        @Override public List<LocationUpdate> updateLocations(List<DriverStateRedis.LocationCommand> pings) {
+            List<LocationUpdate> results = new ArrayList<>();
+            for (DriverStateRedis.LocationCommand ping : pings) {
+                updates.put(ping.driverId(), new Update(ping.position(), ping.inServiceArea()));
+                UUID[] trip = riders.get(ping.driverId());
+                results.add(trip == null ? LocationUpdate.APPLIED : new LocationUpdate(UpdateResult.APPLIED, trip[0], trip[1]));
+            }
+            return results;
         }
         @Override public List<UUID> staleCandidates(String c, Instant cutoff, int limit) { return new ArrayList<>(); }
         @Override public boolean markStale(String c, UUID d, Instant cutoff, Instant now) { return false; }

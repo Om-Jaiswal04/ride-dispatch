@@ -10,8 +10,10 @@ jqwik = "1.10.2"
 h3 = "4.6.0"
 otel-instrumentation = "2.34.0-alpha"
 resilience4j = "2.4.0"
+gatling = "3.17.0"
 
 [libraries]
+gatling-charts-highcharts = { module = "io.gatling.highcharts:gatling-charts-highcharts", version.ref = "gatling" }
 spring-boot-bom = { module = "org.springframework.boot:spring-boot-dependencies", version.ref = "spring-boot" }
 spring-cloud-bom = { module = "org.springframework.cloud:spring-cloud-dependencies", version.ref = "spring-cloud" }
 spring-boot-gradle-plugin = { module = "org.springframework.boot:spring-boot-gradle-plugin", version.ref = "spring-boot" }

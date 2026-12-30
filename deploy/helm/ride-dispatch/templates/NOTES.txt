@@ -1,0 +1,10 @@
+Ride Dispatch is deploying. Watch it come up:
+  kubectl get pods -w
+
+Entry point (k3d maps the ingress to the host; see scripts/k8s-up.sh):
+  API:        http://localhost:8080/api/v1/...
+  WebSockets: ws://localhost:8080/ws/driver, ws://localhost:8080/ws/rider
+  Ops map:    http://localhost:8080/ops/map.html  ({{ .Values.bootstrapOperator.email }}, password in secret {{ .Values.existingSecret }})
+
+Autoscaling (KEDA, on Kafka consumer lag):
+  kubectl get scaledobjects,hpa

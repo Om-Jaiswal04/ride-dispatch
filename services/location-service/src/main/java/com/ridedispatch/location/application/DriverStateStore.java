@@ -41,7 +41,11 @@ public interface DriverStateStore {
     /** Every on-shift driver of a city, any status, up to {@code limit} (operations views only). */
     List<DriverState> cityDrivers(String cityId, int limit);
 
-    LocationUpdate updateLocation(String cityId, UUID driverId, GeoPoint position, Instant receivedAt, boolean inServiceArea);
+    /**
+     * Applies one ping per driver (at most one per driver per call), each atomically, sharing the round trips.
+     * Results are in input order.
+     */
+    List<LocationUpdate> updateLocations(List<DriverStateRedis.LocationCommand> pings);
 
     /** Drivers whose last ping is at or before {@code cutoff}, oldest first. */
     List<UUID> staleCandidates(String cityId, Instant cutoff, int limit);

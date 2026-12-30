@@ -26,6 +26,12 @@ jobs:
       - name: No source files are git-ignored
         run: scripts/check-ignored-sources.sh
 
+      # Cities are configured per service (areas, currency, fees, fare cards, dispatch loops); they must agree.
+      - name: City configuration is consistent
+        run: |
+          python3 -c "import yaml" 2>/dev/null || sudo apt-get install -y python3-yaml
+          scripts/check-city-config.py
+
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
@@ -44,6 +50,14 @@ jobs:
       # and every alert has a runbook.
       - name: Alert rules
         run: scripts/check-alert-rules.sh
+
+      - uses: azure/setup-helm@v4
+        with:
+          version: v4.3.3
+
+      # The Kubernetes deployment: chart lints and renders; its embedded copies of infra files are current.
+      - name: Helm chart
+        run: scripts/check-helm.sh
 
       - name: Upload test reports
         if: failure()

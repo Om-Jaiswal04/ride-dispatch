@@ -13,18 +13,16 @@ Timeline (seconds after the simulator starts):
 Afterwards the riders drain, payments settle, and the consistency checkers run. Pass = no stuck trips, no invariant
 violations (scripts/check_dispatch_consistency.py and scripts/check_payments.py both CONSISTENT).
 
-Only processes this script starts are stopped; local data (trips, payments, Redis) is reset first.
+Only processes this script starts are stopped (scripts/rdlocal.py); local data (trips, payments, Redis) is reset
+first.
 """
-import argparse, json, os, signal, subprocess, sys, tempfile, time, urllib.error, urllib.request
+import argparse, os, subprocess, sys, tempfile, time
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SERVICES = ["user-service", "trip-service", "pricing-service", "payment-service", "api-gateway",
-            "location-service", "realtime-gateway", "dispatch-service"]
-PORTS = {"user-service": 8081, "trip-service": 8082, "pricing-service": 8087, "payment-service": 8089, "api-gateway": 8080,
-         "location-service": 8084, "realtime-gateway": 8083, "dispatch-service": 8086}
-TOXIPROXY = "http://localhost:8474"
+import rdlocal
+from rdlocal import KAFKA, POSTGRES, ROOT, sh
+
 LOGS = tempfile.mkdtemp(prefix="rd-chaos.")
-processes = {}
+stack = rdlocal.Stack(LOGS, env={"REDIS_PORT": "26379"})   # every service reaches Redis through Toxiproxy
 timeline = []
 
 
@@ -34,111 +32,33 @@ def log(message):
     print(f"[chaos {stamp}] {message}", flush=True)
 
 
-def http(method, url, body=None):
-    data = None if body is None else json.dumps(body).encode()
-    req = urllib.request.Request(url, data=data, method=method, headers={"Content-Type": "application/json"})
-    try:
-        with urllib.request.urlopen(req, timeout=10) as r:
-            return r.status, r.read().decode()
-    except urllib.error.HTTPError as e:
-        return e.code, e.read().decode()
-
-
-def sh(*cmd, check=True):
-    return subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, check=check)
-
-
-def env_for(service):
-    env = dict(os.environ)
-    env["JAVA_HOME"] = os.path.expanduser("~/.local/share/jdks/current")
-    env["PATH"] = env["JAVA_HOME"] + "/bin:" + env["PATH"]
-    env["REDIS_PORT"] = "26379"   # through Toxiproxy
-    return env
-
-
-def start(service):
-    out = open(os.path.join(LOGS, f"{service}.log"), "a")
-    if service == "mock-psp":
-        cmd = [os.path.join(ROOT, "services/mock-psp/build/install/mock-psp/bin/mock-psp")]
-    else:
-        cmd = ["java", "-Xmx768m", "-jar", f"services/{service}/build/libs/{service}-0.1.0-SNAPSHOT.jar",
-               "--spring.profiles.active=local"]
-    processes[service] = subprocess.Popen(cmd, cwd=ROOT, env=env_for(service), stdout=out, stderr=subprocess.STDOUT)
-
-
-def healthy(service):
-    try:
-        with urllib.request.urlopen(f"http://localhost:{PORTS[service]}/actuator/health", timeout=3) as r:
-            return r.status == 200
-    except Exception:
-        return False
-
-
-def wait_healthy(names, timeout=180):
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        if all(healthy(n) for n in names):
-            return
-        time.sleep(2)
-    raise SystemExit(f"services not healthy: {[n for n in names if not healthy(n)]}")
-
-
-def stop_all():
-    for name, p in processes.items():
-        if p.poll() is None:
-            p.send_signal(signal.SIGTERM)
-    for p in processes.values():
-        try:
-            p.wait(timeout=30)
-        except subprocess.TimeoutExpired:
-            p.kill()
-
-
-def reset_data():
-    sh("docker", "exec", "ride-dispatch-postgres-1", "psql", "-U", "trip_service", "-d", "trips_db", "-qc",
-       "TRUNCATE trips, trip_transitions, idempotency_keys, outbox CASCADE;")
-    sh("docker", "exec", "ride-dispatch-postgres-1", "psql", "-U", "payment_service", "-d", "payments_db", "-qc",
-       "TRUNCATE payments, payment_attempts, processed_events, outbox CASCADE;", check=False)   # absent before first start
-    sh("docker", "exec", "ride-dispatch-redis-1", "redis-cli", "FLUSHALL")
-
-
-def configure_toxiproxy():
-    http("DELETE", f"{TOXIPROXY}/proxies/redis")
-    status, body = http("POST", f"{TOXIPROXY}/proxies", {"name": "redis", "listen": "0.0.0.0:26379", "upstream": "redis:6379"})
-    if status not in (200, 201):
-        raise SystemExit(f"toxiproxy: {status} {body}")
-
-
 def redis_latency(seconds):
-    http("POST", f"{TOXIPROXY}/proxies/redis/toxics",
-         {"name": "latency", "type": "latency", "stream": "downstream", "attributes": {"latency": 150, "jitter": 50}})
+    rdlocal.add_redis_latency(150, 50)
     log("FAULT  Redis latency 150 ms (+/-50) on every Redis call")
     time.sleep(seconds)
-    http("DELETE", f"{TOXIPROXY}/proxies/redis/toxics/latency")
+    rdlocal.remove_redis_latency()
     log("RESOLVED Redis latency removed")
 
 
 def kill_dispatch(down_seconds):
-    p = processes["dispatch-service"]
-    p.kill()   # SIGKILL: no graceful shutdown, leases and in-flight steps are abandoned
-    p.wait()
+    stack.kill("dispatch-service")   # leases and in-flight steps are abandoned
     log("FAULT  dispatch-service killed (SIGKILL)")
     time.sleep(down_seconds)
-    start("dispatch-service")
+    stack.start("dispatch-service")
     log("RESOLVED dispatch-service restarting")
 
 
 def pause_kafka(seconds):
-    sh("docker", "pause", "ride-dispatch-kafka-1")
+    sh("docker", "pause", KAFKA)
     log("FAULT  Kafka broker paused")
     time.sleep(seconds)
-    sh("docker", "unpause", "ride-dispatch-kafka-1")
+    sh("docker", "unpause", KAFKA)
     log("RESOLVED Kafka broker resumed")
 
 
 def restart_postgres():
     log("FAULT  PostgreSQL restarting")
-    sh("docker", "restart", "ride-dispatch-postgres-1")
+    sh("docker", "restart", POSTGRES)
     log("RESOLVED PostgreSQL back")
 
 
@@ -147,18 +67,11 @@ def main():
     parser.add_argument("--minutes", type=int, default=9, help="simulator load duration")
     args = parser.parse_args()
     log(f"logs in {LOGS}")
-    configure_toxiproxy()
-    reset_data()
+    rdlocal.configure_toxiproxy()
+    rdlocal.reset_data()
     try:
-        start("mock-psp")
-        start("user-service")
-        wait_healthy(["user-service"])
-        for s in SERVICES[1:]:
-            start(s)
-        wait_healthy(SERVICES)
-        sh("docker", "exec", "ride-dispatch-postgres-1", "psql", "-U", "payment_service", "-d", "payments_db", "-qc",
-           "TRUNCATE payments, payment_attempts, processed_events, outbox CASCADE;")
-        http("POST", "http://localhost:8088/admin/reset")
+        stack.start_all()
+        rdlocal.reset_payments()
         log("all services healthy (Redis via Toxiproxy)")
 
         sim_out = open(os.path.join(LOGS, "simulator.log"), "w")
@@ -168,8 +81,8 @@ def main():
                                 "--rd.simulator.drain-timeout=3m",
                                 "--rd.simulator.area.min-lat=12.93", "--rd.simulator.area.max-lat=12.99",
                                 "--rd.simulator.area.min-lng=77.57", "--rd.simulator.area.max-lng=77.63"],
-                               cwd=ROOT, env=env_for("simulator"), stdout=sim_out, stderr=subprocess.STDOUT)
-        processes["simulator"] = sim
+                               cwd=ROOT, env=rdlocal.java_env({"REDIS_PORT": "26379"}), stdout=sim_out, stderr=subprocess.STDOUT)
+        stack.processes["simulator"] = sim
         t0 = time.time()
         log("simulator started (300 drivers, 150 riders)")
 
@@ -181,7 +94,7 @@ def main():
         for second, action, *a in faults:
             at(second, action, *a)
             if action is kill_dispatch:
-                wait_healthy(["dispatch-service"])
+                rdlocal.wait_healthy(["dispatch-service"])
                 log("dispatch-service healthy again")
         sim.wait()
         log("simulator finished (riders drained)")
@@ -201,12 +114,9 @@ def main():
         print("\nCHAOS SUITE " + ("PASSED" if ok else "FAILED"))
         return 0 if ok else 1
     finally:
-        try:
-            http("DELETE", f"{TOXIPROXY}/proxies/redis/toxics/latency")
-        except urllib.error.URLError as e:
-            print(f"warning: could not reach Toxiproxy to remove the latency toxic: {e}")
-        sh("docker", "unpause", "ride-dispatch-kafka-1", check=False)
-        stop_all()
+        rdlocal.remove_redis_latency()
+        sh("docker", "unpause", KAFKA, check=False)
+        stack.stop_all()
 
 
 if __name__ == "__main__":

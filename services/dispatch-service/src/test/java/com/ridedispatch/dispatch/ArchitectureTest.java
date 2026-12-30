@@ -23,6 +23,14 @@ class ArchitectureTest {
     }
 
     @Test
+    void domainIsPlainJava() {
+        classes().that().resideInAPackage("..dispatch.domain..")
+                .should().onlyDependOnClassesThat().resideInAnyPackage("..dispatch.domain..", "com.ridedispatch.common.domain..",
+                        "java..", "org.jspecify..")
+                .check(CLASSES);
+    }
+
+    @Test
     void adaptersDoNotDependOnEachOther() {
         noClasses().that().resideInAPackage("..adapter.in..")
                 .should().dependOnClassesThat().resideInAPackage("..adapter.out..")

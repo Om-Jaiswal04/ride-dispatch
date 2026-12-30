@@ -15,7 +15,9 @@ spring:
       value-serializer: org.apache.kafka.common.serialization.StringSerializer
       properties:
         enable.idempotence: false
-        linger.ms: 5
+        # Pings are keyed by driver over 24 partitions: at 5 ms, batches averaged 380 bytes (2-3 pings) at 12.5k/s,
+        # so per-batch work dominated and LZ4 saved only 30%. 25 ms fills batches (BENCHMARKS.md, Phase 8).
+        linger.ms: 25
         max.block.ms: 1000
         request.timeout.ms: 3000
         delivery.timeout.ms: 5000

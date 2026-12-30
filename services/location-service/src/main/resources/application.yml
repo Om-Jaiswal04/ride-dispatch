@@ -43,6 +43,11 @@ management:
   metrics:
     tags:
       application: ${spring.application.name}
+  observations:
+    enable:
+      # Redis commands here are location ingest: 12.5k/s at load, with no parent span (batch listeners start none).
+      # A span per command cost ~15% of the service's CPU and would export thousands of one-span traces a second.
+      lettuce: false
 
 rd:
   security:
@@ -62,3 +67,4 @@ rd:
     # Must match trip-service's service areas.
     cities:
       - { id: blr, min-lat: 12.80, min-lng: 77.40, max-lat: 13.20, max-lng: 77.85 }
+      - { id: bom, min-lat: 18.85, min-lng: 72.75, max-lat: 19.30, max-lng: 73.10 }
