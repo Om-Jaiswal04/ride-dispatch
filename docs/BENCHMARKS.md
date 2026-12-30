@@ -255,3 +255,48 @@ with faults, **worker crashes after the provider answered**, and redelivery. It 
 per hold, the exact amount charged and every other hold released. It is mutation-checked: per-attempt idempotency keys
 produce a double hold, and voiding a hold that is in doubt leaves money held.
 `PaymentServiceIntegrationTest` shows 5 competing workers making exactly one provider call per operation.
+
+## Phase 7 — tracing and a chaos suite under load (2026-12-30)
+
+### One ride, one trace
+
+With `RD_OTLP_TRACES_ENDPOINT` / `RD_OTLP_LOGS_ENDPOINT` set, every service exports spans to Tempo and logs to Loki.
+For a single ride request, Tempo returned **one trace of 18 spans across 5 services**:
+- api-gateway: the client's `POST /api/v1/rides`.
+- trip-service: the HTTP handler, then `outbox publish TripRequested` and `trip.events.v1 send`. The relay runs in
+  a later transaction on another thread; the trace survives because the outbox row stores its `traceparent`
+  ([ADR-0021](adr/0021-tracing-across-persisted-work.md)).
+- dispatch-service: `trip.events.v1 process`, the Redis calls, a `dispatch step` per search radius (continued from
+  the trace stored in the dispatch session) and `notifications.v1 send`.
+- realtime-gateway: `notifications.v1 process` (the offer pushed to the driver) and `trip.events.v1 process`.
+- payment-service: `trip.events.v1 process` (the hold).
+
+The driver's accept is a separate HTTP request, so it gets its own trace. That trace carries a **span link** to the
+ride's trace, which was confirmed through Tempo's search API.
+Loki returned 20 log lines with the ride's `trace_id`, from trip-service and dispatch-service. Grafana links in both
+directions: trace to logs and log line to trace.
+
+### Chaos suite
+
+`scripts/chaos_suite.py` starts every service with Redis behind Toxiproxy (`chaos` Compose profile). It then runs the
+simulator (300 drivers, 150 STEADY riders, 9 min of load plus 3 min of drain) and injects four faults in sequence.
+Afterwards it runs both consistency checkers.
+
+| Time (UTC) | Fault | Evidence it bit | Effect |
+|---|---|---|---|
+| 04:51:40–04:52:40 | Redis +150 ms (±50) on every call, via Toxiproxy | All Redis traffic went through the proxy (9 client connections) | Mean ingest lag 0.01 s → **17 s**, drained 65 s after the toxic was removed; first-offer p99 3.5 s; `LocationIngestLagHigh` fired |
+| 04:53:10 | `kill -9` dispatch-service, restarted 20 s later | Prometheus scrape down 04:53:20–04:53:45; `ServiceDown` fired | Healthy again at 04:53:36; sessions resumed from Redis |
+| 04:54:50–04:55:20 | `docker pause` Kafka (whole broker unreachable) | No events delivered for 30 s | First-offer p99 **28 s**; first-offer SLO fast- and slow-burn alerts fired; outbox rows waited and were then published |
+| 04:56:30 | `docker restart` PostgreSQL | Container `StartedAt` 04:56:31; `terminating connection due to administrator command` in trip, payment, user and gateway logs | Hikari replaced the broken connections; no request surfaced an error |
+
+| Result | |
+|---|---|
+| Rides requested / assigned / completed | 234 / 234 / 194 (rider cancellations 3; 37 still riding at the end) |
+| Client errors / WebSocket reconnects | **0 / 0** |
+| Dispatch consistency (trips_db ↔ Redis) | ✅ no driver on two trips, no orphan, no stuck offer, no trip SEARCHING > 150 s |
+| Payment consistency (trips ↔ payments ↔ provider ledger) | ✅ 234 / 234 / 234; captured ₹20,992.94 = ₹20,992.94 |
+
+**Finding for Phase 8.** The Redis fault exposed a latency-bound throughput ceiling. `LocationService.applyPings`
+runs one Lua call per driver in the batch, one after another, on 3 consumer threads. At ~150 ms per call that is about
+3 / 0.15 ≈ 20 updates/s, against the 75 pings/s that 300 drivers send, so a backlog builds. Pipelining the batch is
+on Phase 8's tuning list; this run is its "before".

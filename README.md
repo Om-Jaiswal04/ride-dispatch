@@ -25,6 +25,7 @@ Gradle 9.9 · Testcontainers 2 · Docker Compose → Kubernetes
 | 4 — Trip lifecycle | arrive / start code / complete, fees, re-dispatch, rider push, live ops map | ✅ Complete — 300 full trips, driver position to rider in 13 ms p50 ([benchmarks](docs/BENCHMARKS.md)) |
 | 5 — Pricing & surge | pricing-service, HMAC-signed quotes, Kafka Streams surge over H3 cells | ✅ Complete — rush-hour surge rises and decays; tampered quotes rejected ([benchmarks](docs/BENCHMARKS.md)) |
 | 6 — Payments saga | payment-service, mock provider with fault injection, reconciliation, failed hold cancels the trip | ✅ Complete — no double charge, proven by property test and a faulty-provider run ([benchmarks](docs/BENCHMARKS.md)) |
+| 7 — Observability & resilience | Traces and logs across all services (Tempo, Loki), SLO alerts with tests and runbooks, circuit breaker, gateway rate limits, chaos suite | ✅ Complete — one ride = one trace across 5 services; Redis latency, dispatch kill, Kafka outage and Postgres restart under load with 0 invariant violations ([benchmarks](docs/BENCHMARKS.md)) |
 
 See the [roadmap](docs/PLAN.md#16-phased-roadmap) and [implementation notes](docs/PLAN.md#162-implementation-log).
 
@@ -96,6 +97,36 @@ once) or `STEADY` (repeat with random gaps). `--rd.simulator.rush-hour.share=0.5
 After a run, `scripts/check_dispatch_consistency.py` cross-checks trips_db against Redis. `--rd.simulator.ramp-up=0s` starts them all at once (reconnect-storm test);
 `--rd.simulator.go-offline-on-exit=false` makes them vanish abruptly (stale-detection test).
 
+### Traces, logs, dashboards and alerts
+
+```bash
+docker compose -f infra/docker-compose.yml --profile obs up -d   # + Prometheus, Grafana, Tempo, Loki
+export RD_OTLP_TRACES_ENDPOINT=http://localhost:4318/v1/traces   # set before starting the services;
+export RD_OTLP_LOGS_ENDPOINT=http://localhost:3100/otlp/v1/logs  # unset = no export (tests, plain bootRun)
+```
+
+- **Traces:** Grafana → Explore → Tempo. A ride request is one trace from the gateway through trip-service, the
+  outbox relay, dispatch, realtime-gateway and payment-service
+  ([ADR-0021](docs/adr/0021-tracing-across-persisted-work.md)). Each span links to its logs, and Loki's
+  `trace_id` field links back to the trace.
+- **Dashboards:** `Dispatch Overview` (first-offer SLO, stuck searches, outbox lag, circuit breaker, dead letters),
+  `Payments` (provider calls, latency and unknown outcomes, unsettled payments, outbox lag) and `Location Pipeline`.
+- **Alerts:** `infra/prometheus/rules/ride-dispatch.yml`. These are multi-window burn-rate alerts on the
+  first-offer SLO plus symptom alerts. Each one has a [runbook](docs/runbooks/) and promtool unit tests
+  (`scripts/check-alert-rules.sh`, also run in CI).
+
+### Chaos suite
+
+```bash
+docker compose -f infra/docker-compose.yml --profile chaos up -d   # + Toxiproxy in front of Redis
+./gradlew bootJar :services:mock-psp:installDist
+scripts/chaos_suite.py   # ~20 min: resets local data, starts every service, simulates load, injects faults
+```
+
+The suite injects Redis latency (Toxiproxy), kills dispatch-service with `kill -9`, pauses the Kafka broker and
+restarts PostgreSQL. Then it requires both consistency checkers to pass: no driver on two trips, no stuck trip, and
+money equal across trips, payments and the provider's ledger. It stops only the processes it started.
+
 ### Try it
 
 ```bash
@@ -141,6 +172,8 @@ Errors are always `application/problem+json` with a stable `code` (e.g. `RIDE_AL
 | Kafka UI | http://localhost:8085 | — |
 | Prometheus | http://localhost:9090 (`obs` profile) | — |
 | Grafana | http://localhost:3000 (`obs` profile) | anonymous |
+| Tempo / Loki | http://localhost:3200 / http://localhost:3100 (`obs` profile; OTLP in on :4318 / `:3100/otlp`) | — |
+| Toxiproxy | API http://localhost:8474, Redis proxy `localhost:26379` (`chaos` profile) | — |
 
 All ports bind to `127.0.0.1` only. Credentials are for local development only.
 
@@ -156,6 +189,7 @@ platform/
   common-jwt/           JWT claim names + validation rules (web-stack independent); test token issuer + JWKS server
   common-security/      Servlet JWT resource server (auto-configured): 401/403 Problem Details, AuthenticatedUser
   common-test/          Testcontainers configs, MutableClock, HttpTestClient
+  common-observability/ Tracing/log-export defaults, trace context across persisted work, Kafka dead letters
   driver-state/         Live driver state in Redis: key schema + the Lua scripts that are the only way to change it
   quote/                Signed fare quotes (HMAC token format, key rotation) shared by pricing and trip services
   outbox/               Transactional outbox writer + ordered relay, shared by trip and payment services
@@ -170,13 +204,14 @@ services/
   payment-service/      Payment saga: intents from trip events, leasing worker, reconciliation, outbox
   mock-psp/             Mock card provider (JDK HTTP server): idempotent ledger, lookups, fault injection
 simulator/              Thousands of simulated drivers through the public APIs (virtual threads)
-scripts/                End-to-end smoke test, dispatch consistency checker, ignored-sources guard
+scripts/                Smoke test, consistency checkers, chaos suite, alert-rule and ignored-sources guards
 infra/
   docker-compose.yml    Local infrastructure
   postgres/init/        Database-per-service bootstrap (one role per service, cross-DB access revoked)
   kafka/                Explicit topic creation (partitions, retention, dead-letter topics)
-  prometheus/, grafana/ Monitoring configuration
-docs/                   Plan, architecture, ADRs
+  prometheus/, grafana/ Metrics, alert rules (+ promtool tests), dashboards
+  tempo/                Trace storage configuration
+docs/                   Plan, architecture, ADRs, runbooks
 ```
 
 ## Engineering conventions

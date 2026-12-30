@@ -117,6 +117,15 @@ services:
       - "host.docker.internal:host-gateway"
     restart: unless-stopped
 
+  # Chaos experiments (scripts/chaos_suite.py): services reach Redis through this proxy so latency can be injected.
+  toxiproxy:
+    image: ghcr.io/shopify/toxiproxy:2.10.0
+    profiles: ["chaos"]
+    ports:
+      - "127.0.0.1:8474:8474"     # control API
+      - "127.0.0.1:26379:26379"   # proxy -> redis:6379 (configured by the chaos suite)
+    restart: unless-stopped
+
   tempo:
     image: grafana/tempo:2.10.11
     profiles: ["obs"]

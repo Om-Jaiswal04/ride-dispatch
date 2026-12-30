@@ -26,5 +26,6 @@ foreseen in the plan get the next free number from 0013.
 | [0018](0018-rider-realtime-updates.md) | Rider live updates from the trip event stream and ping forwarding | Accepted |
 | [0019](0019-surge-topology-per-city.md) | Surge as a per-city Kafka Streams processor with wall-clock punctuation | Accepted |
 | [0020](0020-payment-intents-worker-reconciliation.md) | Payments as durable intents, a leasing worker, reconciliation by idempotency key | Accepted |
+| [0021](0021-tracing-across-persisted-work.md) | One trace per ride, carried across persisted work; OTLP export only when configured | Accepted |
 
 Still planned: Kafka backbone (0004).

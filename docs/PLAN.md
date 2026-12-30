@@ -792,6 +792,7 @@ written.** Observability starts in Phase 0, not Phase 7.
 | 4 | ✅ Complete | 371 tests (start-code lockout, fees, re-dispatch, release-on-completion, idle-close race — mutation-checked where it matters; V3 migration tested on populated data); 300 trips completed end to end by simulator v3 with 0 client errors, consistent; `DRIVER_LOCATION` to the rider p50 13 ms / p99 17 ms; ops map snapshots verified moving — see [BENCHMARKS.md](BENCHMARKS.md) |
 | 5 | ✅ Complete | 411 tests (quote tamper property test, TopologyTestDriver with a controlled clock — mutation-checked, full Kafka+Redis surge pipeline, V4 migration on populated data); rush-hour run: surge first rises 30 s after demand concentrates, peaks at the 3.00 cap, back to 1.00 6¼ min after; control point stays ≤ 1.28 during the rush; tampered quote rejected end to end — see [BENCHMARKS.md](BENCHMARKS.md) |
 | 6 | ✅ Complete | 451 tests (saga property test over 400 scenarios with crashes/faults/redelivery against the provider's ledger — mutation-checked; integration: succeeded-but-timed-out capture and hold reconciled, 5 competing workers → one call per operation; failed hold cancels the trip and releases the driver); faulty-provider run: 216/216 captures exact, 11 timeouts-after-success reconciled, provider ledger = payments_db — see [BENCHMARKS.md](BENCHMARKS.md) |
+| 7 | ✅ Complete | 465 tests (span continuation and links against the OTel SDK; trace through the outbox end to end; log bridge ordering — mutation-checked; breaker; rate limits with and without Redis); promtool tests for all 10 alerts, each with a runbook; one ride = one trace of 18 spans across 5 services, its logs in Loki; chaos suite under load (Redis +150 ms, `kill -9` dispatch, Kafka outage, PostgreSQL restart): 234 rides, 0 errors, dispatch and payment checks consistent — see [BENCHMARKS.md](BENCHMARKS.md) |
 
 ### 16.2 Implementation log
 
@@ -902,6 +903,21 @@ is the delta.)
 - payment-service's consumer group starts at the **latest** offset: a newly deployed payment service must not
   authorize and capture a week of historical trips.
 
+**Phase 7**
+- **Tracing across persisted work:** the outbox row, the dispatch session and the accept's span link carry the trace
+  where automatic instrumentation cannot → [ADR-0021](adr/0021-tracing-across-persisted-work.md). Tempo 2.10 (not 3.x:
+  a new architecture, not needed for one node) and Loki 3.7 via OTLP; export only when `RD_OTLP_*` is set.
+- **Circuit breaker** (Resilience4j core, no Spring integration — its Spring Boot module targets Boot 3) on
+  dispatch → trip-service only: the other synchronous call, payment → provider, already has a stricter model
+  (intents, leases, reconciliation).
+- **Gateway rate limiting** (deferred from Phase 1): per rider on ride requests and quotes, per client address on
+  auth; fails open; Redis excluded from the gateway's health.
+- **Alerts are unit-tested** with `promtool test rules` in CI, each with a runbook. Kafka consumer lag uses the
+  client's own `records-lag-max` (no lag exporter).
+- **Chaos with Toxiproxy (Redis latency), `kill -9`, `docker pause` (Kafka) and `docker restart` (Postgres)**, driven by
+  `scripts/chaos_suite.py` under simulator load. A Kafka partition via Toxiproxy needs advertised-listener rewriting,
+  so pausing the broker models the same outage.
+
 **Gotchas found by tests (worth knowing)**
 - JDK `Instant.now()` has nanosecond resolution, PostgreSQL `timestamptz` microseconds, and pgjdbc rounds half-up: a
   stored expiry could land 0.5 µs after the computed one, making a boundary test fail intermittently. Fix: application
@@ -950,6 +966,17 @@ is the delta.)
   every simulated rider's first "random" gap was the same, and driver start positions covered part of the area. It
   was found because a surge experiment showed demand arriving in a 5-second burst. Derive per-entity seeds with a
   mixing function (SplitMix64); `SeedsTest` checks the first draws with a chi-square test.
+- **An auto-configuration's `@ConditionalOnBean` is only as good as its ordering:** the OpenTelemetry log bridge was
+  silently never installed because its condition ran before the SDK's auto-configuration. Logs simply did not reach
+  Loki. Now it installs from an `ObjectProvider` after all singletons, and a context-runner test (failing on the old
+  code) guards it.
+- **A span link must point at the stored span itself**, not at a new child of the extracted context (the first version
+  linked to a span that never existed in the ride's trace; a test caught it).
+- OpenTelemetry sets W3C trace flags `03` (sampled + level-2 "random trace id"), not only `01`.
+- **Adding a store to a service adds its health indicator:** reactive Redis for rate limiting made the gateway report
+  DOWN when Redis was unreachable — an outage of a fail-open feature would have taken the API out of rotation.
+- A green test can depend on the developer's machine: the gateway tests without Redis passed only because the
+  Compose Redis was running; re-running them with Redis unreachable exposed the health problem above.
 
 ---
 

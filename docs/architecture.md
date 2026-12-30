@@ -95,8 +95,10 @@ flowchart TB
 | pricing-service: signed quotes (ADR-0012), quote-only ride requests, locked rate cards | 5 | ✅ Done |
 | Surge: H3 cells (ADR-0003), per-city Kafka Streams processor, supply sampling, Redis read path (ADR-0019) | 5 | ✅ Done |
 | payment-service (intents, leasing worker, reconciliation — ADR-0020), mock provider, shared outbox; failed hold cancels the trip | 6 | ✅ Done |
-| pricing-service | 5 | — |
-| payment-service | 6 | — |
+| Tracing and log export (OTel → Tempo, Loki), trace context through the outbox, dispatch sessions and span links | 7 | ✅ Done (ADR-0021) |
+| SLO burn-rate alerts (promtool-tested) with runbooks, dashboards, Kafka dead-letter metrics | 7 | ✅ Done |
+| Circuit breaker (dispatch → trip-service), gateway rate limiting | 7 | ✅ Done |
+| Chaos suite (Toxiproxy Redis latency, kill dispatch, Kafka outage, PostgreSQL restart) | 7 | ✅ Done (see BENCHMARKS.md) |
 
 ### Request path today (Phase 1)
 
