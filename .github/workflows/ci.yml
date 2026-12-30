@@ -40,6 +40,11 @@ jobs:
       - name: Validate Docker Compose file
         run: docker compose -f infra/docker-compose.yml --profile obs config --quiet
 
+      # promtool: rules are valid, every alert fires on a synthetic incident and stays silent on healthy data,
+      # and every alert has a runbook.
+      - name: Alert rules
+        run: scripts/check-alert-rules.sh
+
       - name: Upload test reports
         if: failure()
         uses: actions/upload-artifact@v7

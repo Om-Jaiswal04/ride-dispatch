@@ -99,6 +99,12 @@ class JdbcPaymentRepository implements PaymentRepository {
     }
 
     @Override
+    public long countOverdue(Instant cutoff) {
+        return jdbc.sql("SELECT count(*) FROM payments WHERE next_attempt_at < :cutoff").param("cutoff", utc(cutoff))
+                .query(Long.class).single();
+    }
+
+    @Override
     public void recordAttempt(UUID tripId, Step step, PspResponse response, Instant at) {
         String detail = switch (response) {
             case PspResponse.Succeeded s -> s.authorizationId() != null ? s.authorizationId() : String.valueOf(s.amount());

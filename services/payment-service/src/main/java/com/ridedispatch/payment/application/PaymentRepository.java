@@ -26,6 +26,9 @@ public interface PaymentRepository {
      */
     List<Payment> claimDue(Instant now, UUID owner, Duration lease, int limit);
 
+    /** Payments whose next step was due before {@code cutoff}: work that is not getting done (an alerting signal). */
+    long countOverdue(Instant cutoff);
+
     /** Audit trail of a provider call. */
     void recordAttempt(UUID tripId, com.ridedispatch.payment.domain.Step step, com.ridedispatch.payment.domain.PspResponse response,
             Instant at);

@@ -1,0 +1,154 @@
+# promtool test rules infra/prometheus/rules/ride-dispatch.test.yml — each alert fires on a synthetic incident and
+# stays silent on healthy data.
+rule_files:
+  - ride-dispatch.yml
+
+evaluation_interval: 1m
+
+tests:
+  # A severe burn — 30% of first offers slower than 2 s: pages.
+  - interval: 1m
+    input_series:
+      - series: 'dispatch_time_to_first_offer_seconds_count{application="dispatch-service"}'
+        values: '0+100x80'
+      - series: 'dispatch_time_to_first_offer_seconds_bucket{application="dispatch-service",le="2.0"}'
+        values: '0+70x80'
+    alert_rule_test:
+      - eval_time: 70m
+        alertname: DispatchFirstOfferSLOFastBurn
+        exp_alerts:
+          - exp_labels: { severity: page }
+            exp_annotations:
+              summary: "Riders wait too long for a first offer (fast budget burn)"
+              description: "30% of first offers in the last hour took longer than 2 s (SLO: 1%)."
+              runbook: docs/runbooks/DispatchFirstOfferSLOBurn.md
+
+  # A moderate burn — 8% slow for 7 h: below the fast threshold (14.4%), above the slow one (6%): a ticket, no page.
+  - interval: 1m
+    input_series:
+      - series: 'dispatch_time_to_first_offer_seconds_count{application="dispatch-service"}'
+        values: '0+100x420'
+      - series: 'dispatch_time_to_first_offer_seconds_bucket{application="dispatch-service",le="2.0"}'
+        values: '0+92x420'
+    alert_rule_test:
+      - eval_time: 7h
+        alertname: DispatchFirstOfferSLOFastBurn
+        exp_alerts: []
+      - eval_time: 7h
+        alertname: DispatchFirstOfferSLOSlowBurn
+        exp_alerts:
+          - exp_labels: { severity: ticket }
+            exp_annotations:
+              summary: "First offers are slow (sustained budget burn)"
+              description: "8% of first offers over 6 h took longer than 2 s (SLO: 1%)."
+              runbook: docs/runbooks/DispatchFirstOfferSLOBurn.md
+
+  # Healthy: 0.5% slow (within the 1% budget) and no traffic at all later — nothing fires.
+  - interval: 1m
+    input_series:
+      - series: 'dispatch_time_to_first_offer_seconds_count{application="dispatch-service"}'
+        values: '0+200x120 24000x120'
+      - series: 'dispatch_time_to_first_offer_seconds_bucket{application="dispatch-service",le="2.0"}'
+        values: '0+199x120 23880x120'
+    alert_rule_test:
+      - eval_time: 100m
+        alertname: DispatchFirstOfferSLOFastBurn
+        exp_alerts: []
+      - eval_time: 230m
+        alertname: DispatchFirstOfferSLOFastBurn
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'trips_searching_stuck{application="trip-service"}'
+        values: '0 0 1 1 1 1 1'
+      - series: 'rd_kafka_dead_letters_total{application="dispatch-service",topic="trip.events.v1"}'
+        values: '0 0 0 1 1 1 1'
+      - series: 'rd_outbox_lag_seconds{application="trip-service"}'
+        values: '0 45 45 45 45 45 45'
+      - series: 'dispatch_trip_breaker_state{application="dispatch-service"}'
+        values: '0 1 1 1 1 1 1'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: TripsStuckSearching
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: TripsStuckSearching
+        exp_alerts:
+          - exp_labels: { severity: page }
+            exp_annotations:
+              summary: "Trips are stuck in SEARCHING"
+              description: "1 trip(s) still SEARCHING 150 s after the request (dispatch gives up at 120 s)."
+              runbook: docs/runbooks/TripsStuckSearching.md
+      - eval_time: 5m
+        alertname: DeadLettersPublished
+        exp_alerts:
+          - exp_labels: { severity: ticket, application: dispatch-service, topic: trip.events.v1 }
+            exp_annotations:
+              summary: "Records were dead-lettered from trip.events.v1"
+              description: "1 record(s) from trip.events.v1 could not be processed by dispatch-service."
+              runbook: docs/runbooks/DeadLettersPublished.md
+      - eval_time: 4m
+        alertname: OutboxLagging
+        exp_alerts:
+          - exp_labels: { severity: page, application: trip-service }
+            exp_annotations:
+              summary: "trip-service is not publishing its events"
+              description: "The oldest unpublished outbox row is 45s old."
+              runbook: docs/runbooks/OutboxLagging.md
+      - eval_time: 3m
+        alertname: TripServiceCircuitOpen
+        exp_alerts:
+          - exp_labels: { severity: page }
+            exp_annotations:
+              summary: "Dispatch stopped calling trip-service (circuit breaker open)"
+              description: "Assignments are not being confirmed; trip-service is failing or slow."
+              runbook: docs/runbooks/TripServiceCircuitOpen.md
+
+  - interval: 1m
+    input_series:
+      - series: 'payments_unsettled{application="payment-service"}'
+        values: '2x10'
+      - series: 'kafka_consumer_fetch_manager_records_lag_max{application="location-service",client_id="c1"}'
+        values: '6000x10'
+      - series: 'up{job="ride-dispatch-services",instance="host.docker.internal:8086"}'
+        values: '1 0 0 0 0'
+      - series: 'location_ingest_lag_seconds_bucket{application="location-service",le="1.0"}'
+        values: '0+50x10'
+      - series: 'location_ingest_lag_seconds_bucket{application="location-service",le="5.0"}'
+        values: '0+100x10'
+      - series: 'location_ingest_lag_seconds_bucket{application="location-service",le="+Inf"}'
+        values: '0+100x10'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: PaymentsUnsettled
+        exp_alerts:
+          - exp_labels: { severity: ticket }
+            exp_annotations:
+              summary: "Payments are not settling"
+              description: "2 payment(s) more than 60 s overdue (provider unavailable or outcomes unknown)."
+              runbook: docs/runbooks/PaymentsUnsettled.md
+      - eval_time: 6m
+        alertname: KafkaConsumerLagHigh
+        exp_alerts:
+          - exp_labels: { severity: ticket, application: location-service }
+            exp_annotations:
+              summary: "location-service is falling behind on Kafka"
+              description: "Up to 6000 records behind on a partition."
+              runbook: docs/runbooks/KafkaConsumerLagHigh.md
+      - eval_time: 3m
+        alertname: ServiceDown
+        exp_alerts:
+          - exp_labels: { severity: page, job: ride-dispatch-services, instance: "host.docker.internal:8086" }
+            exp_annotations:
+              summary: "host.docker.internal:8086 is down"
+              description: "Prometheus cannot scrape host.docker.internal:8086."
+              runbook: docs/runbooks/ServiceDown.md
+      - eval_time: 10m
+        alertname: LocationIngestLagHigh
+        exp_alerts:
+          - exp_labels: { severity: page }
+            exp_annotations:
+              summary: "Driver positions are stale"
+              description: "p99 ping-to-Redis lag is 4.92s (target < 1 s)."
+              runbook: docs/runbooks/LocationIngestLagHigh.md

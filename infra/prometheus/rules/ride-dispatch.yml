@@ -1,0 +1,106 @@
+# Ride Dispatch alerting (docs/PLAN.md §14). Every alert has a runbook in docs/runbooks/<alert>.md.
+# Tested with `promtool test rules infra/prometheus/rules/ride-dispatch.test.yml` (scripts/check-alert-rules.sh, CI).
+groups:
+  # SLO: 99% of trips get a first offer within 2 s (error budget: 1%). Ratios of slow first offers per window.
+  - name: dispatch-slo.recording
+    rules:
+      - record: dispatch:first_offer_slow:ratio_rate5m
+        expr: |
+          1 - sum(rate(dispatch_time_to_first_offer_seconds_bucket{le="2.0"}[5m]))
+            / sum(rate(dispatch_time_to_first_offer_seconds_count[5m]))
+      - record: dispatch:first_offer_slow:ratio_rate30m
+        expr: |
+          1 - sum(rate(dispatch_time_to_first_offer_seconds_bucket{le="2.0"}[30m]))
+            / sum(rate(dispatch_time_to_first_offer_seconds_count[30m]))
+      - record: dispatch:first_offer_slow:ratio_rate1h
+        expr: |
+          1 - sum(rate(dispatch_time_to_first_offer_seconds_bucket{le="2.0"}[1h]))
+            / sum(rate(dispatch_time_to_first_offer_seconds_count[1h]))
+      - record: dispatch:first_offer_slow:ratio_rate6h
+        expr: |
+          1 - sum(rate(dispatch_time_to_first_offer_seconds_bucket{le="2.0"}[6h]))
+            / sum(rate(dispatch_time_to_first_offer_seconds_count[6h]))
+
+  - name: dispatch-slo.alerts
+    rules:
+      # Multi-window burn rate (Google SRE workbook): fast = 2% of a 30-day budget in 1 h, slow = 5% in 6 h.
+      - alert: DispatchFirstOfferSLOFastBurn
+        expr: dispatch:first_offer_slow:ratio_rate1h > (14.4 * 0.01) and dispatch:first_offer_slow:ratio_rate5m > (14.4 * 0.01)
+        labels: { severity: page }
+        annotations:
+          summary: "Riders wait too long for a first offer (fast budget burn)"
+          description: "{{ $value | humanizePercentage }} of first offers in the last hour took longer than 2 s (SLO: 1%)."
+          runbook: docs/runbooks/DispatchFirstOfferSLOBurn.md
+      - alert: DispatchFirstOfferSLOSlowBurn
+        expr: dispatch:first_offer_slow:ratio_rate6h > (6 * 0.01) and dispatch:first_offer_slow:ratio_rate30m > (6 * 0.01)
+        labels: { severity: ticket }
+        annotations:
+          summary: "First offers are slow (sustained budget burn)"
+          description: "{{ $value | humanizePercentage }} of first offers over 6 h took longer than 2 s (SLO: 1%)."
+          runbook: docs/runbooks/DispatchFirstOfferSLOBurn.md
+
+  - name: ride-dispatch.alerts
+    rules:
+      - alert: TripsStuckSearching
+        expr: max(trips_searching_stuck) > 0
+        for: 2m
+        labels: { severity: page }
+        annotations:
+          summary: "Trips are stuck in SEARCHING"
+          description: "{{ $value }} trip(s) still SEARCHING 150 s after the request (dispatch gives up at 120 s)."
+          runbook: docs/runbooks/TripsStuckSearching.md
+      - alert: DeadLettersPublished
+        expr: sum by (application, topic) (increase(rd_kafka_dead_letters_total[10m])) > 0
+        labels: { severity: ticket }
+        annotations:
+          summary: "Records were dead-lettered from {{ $labels.topic }}"
+          description: "{{ $value }} record(s) from {{ $labels.topic }} could not be processed by {{ $labels.application }}."
+          runbook: docs/runbooks/DeadLettersPublished.md
+      - alert: OutboxLagging
+        expr: max by (application) (rd_outbox_lag_seconds) > 30
+        for: 2m
+        labels: { severity: page }
+        annotations:
+          summary: "{{ $labels.application }} is not publishing its events"
+          description: "The oldest unpublished outbox row is {{ $value | humanizeDuration }} old."
+          runbook: docs/runbooks/OutboxLagging.md
+      - alert: TripServiceCircuitOpen
+        expr: max(dispatch_trip_breaker_state) > 0
+        for: 1m
+        labels: { severity: page }
+        annotations:
+          summary: "Dispatch stopped calling trip-service (circuit breaker open)"
+          description: "Assignments are not being confirmed; trip-service is failing or slow."
+          runbook: docs/runbooks/TripServiceCircuitOpen.md
+      - alert: PaymentsUnsettled
+        expr: max(payments_unsettled) > 0
+        for: 5m
+        labels: { severity: ticket }
+        annotations:
+          summary: "Payments are not settling"
+          description: "{{ $value }} payment(s) more than 60 s overdue (provider unavailable or outcomes unknown)."
+          runbook: docs/runbooks/PaymentsUnsettled.md
+      - alert: LocationIngestLagHigh
+        expr: histogram_quantile(0.99, sum by (le) (rate(location_ingest_lag_seconds_bucket[5m]))) > 2
+        for: 5m
+        labels: { severity: page }
+        annotations:
+          summary: "Driver positions are stale"
+          description: "p99 ping-to-Redis lag is {{ $value | humanizeDuration }} (target < 1 s)."
+          runbook: docs/runbooks/LocationIngestLagHigh.md
+      - alert: KafkaConsumerLagHigh
+        expr: max by (application) (kafka_consumer_fetch_manager_records_lag_max) > 5000
+        for: 5m
+        labels: { severity: ticket }
+        annotations:
+          summary: "{{ $labels.application }} is falling behind on Kafka"
+          description: "Up to {{ $value }} records behind on a partition."
+          runbook: docs/runbooks/KafkaConsumerLagHigh.md
+      - alert: ServiceDown
+        expr: up{job="ride-dispatch-services"} == 0
+        for: 1m
+        labels: { severity: page }
+        annotations:
+          summary: "{{ $labels.instance }} is down"
+          description: "Prometheus cannot scrape {{ $labels.instance }}."
+          runbook: docs/runbooks/ServiceDown.md

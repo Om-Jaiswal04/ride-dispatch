@@ -9,6 +9,9 @@ dependencies {
     api(libs.micrometer.tracing)
     implementation(libs.otel.logback.appender)
     compileOnly(libs.spring.boot.starter.actuator)
+    compileOnly(libs.spring.boot.starter.kafka)
+    compileOnly(libs.jackson.databind)
+    implementation(project(":platform:common-events"))
 
     testImplementation(libs.spring.boot.starter.test)
     testImplementation("io.opentelemetry:opentelemetry-sdk-testing")

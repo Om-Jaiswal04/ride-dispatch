@@ -91,7 +91,7 @@ public class HttpPspClient implements PspClient {
         } catch (IOException | RuntimeException e) {
             return new PspResponse.Unknown("lookup failed: " + e);   // a failed lookup proves nothing
         } finally {
-            sample.stop(meters.timer("payment.psp.calls", "operation", "lookup", "outcome", outcome));
+            sample.stop(callTimer("lookup", outcome));
         }
     }
 
@@ -124,9 +124,14 @@ public class HttpPspClient implements PspClient {
         } catch (IOException e) {   // incl. HttpTimeoutException after sending: it may have happened
             result = new PspResponse.Unknown(e.getClass().getSimpleName());
         }
-        sample.stop(meters.timer("payment.psp.calls", "operation", operation, "outcome",
-                result.getClass().getSimpleName().toLowerCase(java.util.Locale.ROOT)));
+        sample.stop(callTimer(operation, result.getClass().getSimpleName().toLowerCase(java.util.Locale.ROOT)));
         return result;
+    }
+
+    /** With histogram buckets, so provider latency percentiles can be graphed and alerted on. */
+    private Timer callTimer(String operation, String outcome) {
+        return Timer.builder("payment.psp.calls").tag("operation", operation).tag("outcome", outcome)
+                .publishPercentileHistogram().description("Calls to the payment provider").register(meters);
     }
 
     /** Maps a provider HTTP answer (live or stored) to the state machine's vocabulary. */

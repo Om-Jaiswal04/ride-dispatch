@@ -30,11 +30,15 @@ class LocationPingListener {
     private final LocationService locations;
     private final JsonMapper jsonMapper;
     private final KafkaTemplate<String, String> kafka;
+    private final io.micrometer.core.instrument.Counter deadLetters;
 
-    LocationPingListener(LocationService locations, JsonMapper jsonMapper, KafkaTemplate<String, String> kafka) {
+    LocationPingListener(LocationService locations, JsonMapper jsonMapper, KafkaTemplate<String, String> kafka,
+            io.micrometer.core.instrument.MeterRegistry meters) {
         this.locations = locations;
         this.jsonMapper = jsonMapper;
         this.kafka = kafka;
+        this.deadLetters = com.ridedispatch.common.observability.kafka.DeadLetters.counter(meters,
+                com.ridedispatch.common.events.Topics.DRIVER_LOCATION);
     }
 
     @KafkaListener(topics = Topics.DRIVER_LOCATION, batch = "true")
@@ -59,5 +63,6 @@ class LocationPingListener {
         ProducerRecord<String, String> dlt = new ProducerRecord<>(DEAD_LETTER_TOPIC, record.partition(), record.key(), record.value());
         dlt.headers().add("rd-dlt-reason", String.valueOf(cause.getMessage()).getBytes(java.nio.charset.StandardCharsets.UTF_8));
         kafka.send(dlt).get(10, TimeUnit.SECONDS);
+        deadLetters.increment();
     }
 }

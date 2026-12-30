@@ -111,6 +111,7 @@ services:
       - "127.0.0.1:9090:9090"
     volumes:
       - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus/rules:/etc/prometheus/rules:ro
     extra_hosts:
       # Lets Prometheus scrape services started from the IDE / Gradle on the host.
       - "host.docker.internal:host-gateway"

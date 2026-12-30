@@ -78,7 +78,10 @@ public class DispatchService {
         this.notifier = notifier;
         this.properties = properties;
         this.clock = clock;
+        // The 2-second bucket is the SLO boundary (99% of trips get a first offer within 2 s): the burn-rate alerts
+        // need it as an exact bucket edge, and generated histogram buckets are not round numbers.
         this.timeToFirstOffer = Timer.builder("dispatch.time.to.first.offer").publishPercentileHistogram()
+                .serviceLevelObjectives(Duration.ofSeconds(2))
                 .description("Trip requested → first offer sent").register(meters);
         this.timeToAssign = Timer.builder("dispatch.time.to.assign").publishPercentileHistogram()
                 .description("Trip requested → driver assigned").register(meters);

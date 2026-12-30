@@ -89,13 +89,7 @@ class DispatchConfiguration {
      * would fail and the poison event would be retried forever, blocking its partition.
      */
     @Bean
-    CommonErrorHandler kafkaErrorHandler(KafkaTemplate<String, String> kafka) {
-        ExponentialBackOff backOff = new ExponentialBackOff(200, 2.0);
-        backOff.setMaxInterval(5_000);
-        DeadLetterPublishingRecoverer recoverer = new DeadLetterPublishingRecoverer(kafka,
-                (record, error) -> new TopicPartition(Topics.deadLetterOf(record.topic()), record.partition()));
-        DefaultErrorHandler handler = new DefaultErrorHandler(recoverer, backOff);
-        handler.addNotRetryableExceptions(JacksonException.class, IllegalArgumentException.class, NullPointerException.class);
-        return handler;
+    CommonErrorHandler kafkaErrorHandler(KafkaTemplate<String, String> kafka, io.micrometer.core.instrument.MeterRegistry meters) {
+        return com.ridedispatch.common.observability.kafka.DeadLetters.errorHandler(kafka, meters);
     }
 }

@@ -82,6 +82,11 @@ final class InMemoryPayments implements PaymentRepository, Transactions {
     }
 
     @Override
+    public synchronized long countOverdue(Instant cutoff) {
+        return rows.values().stream().filter(s -> s.nextAttemptAt() != null && s.nextAttemptAt().isBefore(cutoff)).count();
+    }
+
+    @Override
     public synchronized void recordAttempt(UUID tripId, Step step, PspResponse response, Instant at) {
         attempts.add(tripId + " " + step.kind() + " " + step.operation() + " -> " + response.getClass().getSimpleName());
     }

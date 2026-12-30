@@ -95,14 +95,20 @@ class PaymentConfiguration {
 
     /** Poison records go to trip.events.v1.DLT; anything else (database down) is retried with backoff. */
     @Bean
-    CommonErrorHandler kafkaErrorHandler(KafkaTemplate<String, String> kafka) {
-        ExponentialBackOff backOff = new ExponentialBackOff(200, 2.0);
-        backOff.setMaxInterval(5_000);
-        DeadLetterPublishingRecoverer recoverer = new DeadLetterPublishingRecoverer(kafka,
-                (record, error) -> new TopicPartition(Topics.deadLetterOf(record.topic()), record.partition()));
-        DefaultErrorHandler handler = new DefaultErrorHandler(recoverer, backOff);
-        handler.addNotRetryableExceptions(JacksonException.class, IllegalArgumentException.class, NullPointerException.class);
-        return handler;
+    CommonErrorHandler kafkaErrorHandler(KafkaTemplate<String, String> kafka, io.micrometer.core.instrument.MeterRegistry meters) {
+        return com.ridedispatch.common.observability.kafka.DeadLetters.errorHandler(kafka, meters);
+    }
+
+    /**
+     * {@code payments.unsettled}: payments whose next step is more than 60 s overdue — the worker is not keeping up,
+     * or the provider has been unavailable/unknown for long. Refreshed every 15 s by one indexed count.
+     */
+    @Bean
+    java.util.concurrent.atomic.AtomicLong unsettledPayments(MeterRegistry meters) {
+        java.util.concurrent.atomic.AtomicLong unsettled = new java.util.concurrent.atomic.AtomicLong();
+        io.micrometer.core.instrument.Gauge.builder("payments.unsettled", unsettled, java.util.concurrent.atomic.AtomicLong::get)
+                .description("Payments whose next step is more than 60 s overdue").register(meters);
+        return unsettled;
     }
 
     @Configuration(proxyBeanMethods = false)
@@ -112,9 +118,27 @@ class PaymentConfiguration {
         private static final Logger log = LoggerFactory.getLogger(Schedules.class);
 
         private final OutboxRelay relay;
+        private final PaymentRepository payments;
+        private final Transactions tx;
+        private final Clock clock;
+        private final java.util.concurrent.atomic.AtomicLong unsettled;
 
-        Schedules(OutboxRelay relay) {
+        Schedules(OutboxRelay relay, PaymentRepository payments, Transactions tx, Clock clock,
+                java.util.concurrent.atomic.AtomicLong unsettledPayments) {
             this.relay = relay;
+            this.payments = payments;
+            this.tx = tx;
+            this.clock = clock;
+            this.unsettled = unsettledPayments;
+        }
+
+        @Scheduled(fixedDelayString = "PT15S", initialDelayString = "PT15S")
+        void refreshUnsettled() {
+            try {
+                unsettled.set(tx.inTransaction(() -> payments.countOverdue(clock.instant().minusSeconds(60))));
+            } catch (RuntimeException e) {
+                log.debug("Could not refresh payments.unsettled: {}", e.toString());
+            }
         }
 
         @Scheduled(fixedDelayString = "${rd.outbox.relay.interval:100ms}")
